@@ -48,4 +48,4 @@ INNER_LOOP:
         RET                     ; 10
 
 MESSAGE:
-        DB      'HELLO, YOKO!',0
+        DB      'HELLO, 8080!',0
