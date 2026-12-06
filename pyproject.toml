@@ -28,9 +28,9 @@ dev = ["pytest"]
 docs = ["pillow"]  # only for tools/render_screen.py (the screenshots)
 
 [project.urls]
-Homepage = "https://github.com/alimed123/REPO_NAME"
-Repository = "https://github.com/alimed123/REPO_NAME"
-Issues = "https://github.com/alimed123/REPO_NAME/issues"
+Homepage = "https://github.com/alimed123/i8080-computer"
+Repository = "https://github.com/alimed123/i8080-computer"
+Issues = "https://github.com/alimed123/i8080-computer/issues"
 
 [tool.setuptools]
 # The OS sources (os8080/), disk files and examples are found relative to the source tree,

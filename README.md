@@ -1,6 +1,6 @@
 # cpu8080 — an Intel 8080, from microcode to operating system
 
-[![CI](https://github.com/alimed123/REPO_NAME/actions/workflows/ci.yml/badge.svg)](https://github.com/alimed123/REPO_NAME/actions/workflows/ci.yml)
+[![CI](https://github.com/alimed123/i8080-computer/actions/workflows/ci.yml/badge.svg)](https://github.com/alimed123/i8080-computer/actions/workflows/ci.yml)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![No runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-none-brightgreen)
@@ -177,8 +177,8 @@ Requires **Python 3.12+**. There are **no runtime dependencies** (the GUI uses `
 ships with Python — on some Linux distros install `python3-tk`).
 
 ```bash
-git clone https://github.com/alimed123/REPO_NAME.git
-cd REPO_NAME
+git clone https://github.com/alimed123/i8080-computer.git
+cd i8080-computer
 python -m pip install -e ".[dev]"     # optional: only needed for pytest and `pip install`
 ```
 
