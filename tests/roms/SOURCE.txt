@@ -1,0 +1,12 @@
+These 8080 test programs (and their assembly sources) were downloaded on 2026-10-12 from
+https://github.com/superzazu/8080/tree/master/cpu_tests
+
+Each file was checked against the git blob hash GitHub lists for it.
+README.TXT is the original description from that folder.
+
+    8080PRE.COM / .MAC   preliminary test, Ian Bartholomew and Frank Cringle
+    TST8080.COM / .ASM   8080/8085 CPU diagnostic, Microcosm Associates (1980)
+    CPUTEST.COM          SuperSoft Associates CPU test (Diagnostic II)
+    8080EXM.COM / .MAC   full instruction exerciser, Ian Bartholomew and Frank Cringle
+
+Run one:   python -m cpu8080.cpm tests/roms/TST8080.COM

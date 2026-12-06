@@ -1,0 +1,9 @@
+[project]
+name = "cpu8080"
+version = "0.1.0"
+description = "Clock-accurate Intel 8080 simulator with a tiny OS and a tkinter GUI (reference model for a later FPGA build)"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

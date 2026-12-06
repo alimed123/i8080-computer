@@ -1,0 +1,6 @@
+# Your own disk (made by the computer when it starts without one)
+disk.img
+
+# Python
+__pycache__/
+.pytest_cache/
