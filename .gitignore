@@ -1,6 +1,22 @@
 # Your own disk (made by the computer when it starts without one)
 disk.img
+*.img
+
+# Build outputs: `python -m asm8080 foo.asm` writes foo.bin next to the source
+*.bin
 
 # Python
 __pycache__/
+*.py[cod]
 .pytest_cache/
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,8 +1,41 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "cpu8080"
 version = "0.1.0"
-description = "Clock-accurate Intel 8080 simulator with a tiny OS and a tkinter GUI (reference model for a later FPGA build)"
+description = "Clock-accurate Intel 8080 simulator with a microcoded CPU, assembler, file system, GUI and a small operating system written in 8080 assembly"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Mohamed Ali Saboundji" }]
 requires-python = ">=3.12"
+keywords = ["intel-8080", "8080", "emulator", "cpu", "microcode", "assembler", "operating-system", "fpga", "cp-m", "education"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Education",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Assembly",
+    "Topic :: System :: Emulators",
+    "Topic :: Education",
+]
+dependencies = []  # no runtime dependencies; tkinter (bundled with Python) is only needed for the GUI
+
+[project.optional-dependencies]
+dev = ["pytest"]
+docs = ["pillow"]  # only for tools/render_screen.py (the screenshots)
+
+[project.urls]
+Homepage = "https://github.com/alimed123/REPO_NAME"
+Repository = "https://github.com/alimed123/REPO_NAME"
+Issues = "https://github.com/alimed123/REPO_NAME/issues"
+
+[tool.setuptools]
+# The OS sources (os8080/), disk files and examples are found relative to the source tree,
+# so use an editable install (pip install -e .) or just run from a clone.
+packages = ["cpu8080", "asm8080", "fs8080", "gui8080"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,7 @@
+# Keep binaries byte-exact.
+*.COM  binary
+*.com  binary
+*.bin  binary
+*.img  binary
+*.png  binary
+*.gif  binary
