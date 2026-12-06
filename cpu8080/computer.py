@@ -182,7 +182,7 @@ class Keyboard:
         fd = self.stream.fileno()
         saved = termios.tcgetattr(fd)
         try:
-            tty.setcbreak(fd)
+            tty.setcbreak(fd, termios.TCSADRAIN)  # not TCSAFLUSH: that would throw away typed-ahead keys
             # Read the file descriptor itself: the stream's buffer would hide from select()
             # the rest of an escape sequence.
             char = os.read(fd, 1).decode("latin-1")
