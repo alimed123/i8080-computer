@@ -15,6 +15,10 @@ dist/
 .venv/
 venv/
 
+# The browser demo (python web/build.py) and its test
+_site/
+e2e-screenshots/
+
 # Editors / OS
 .vscode/
 .idea/

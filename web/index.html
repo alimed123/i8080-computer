@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>i8080-computer — an Intel 8080 and its OS, in your browser</title>
+  <meta name="description" content="A clock-accurate, microcoded Intel 8080 running a small operating system written in 8080 assembly. The real Python emulator, running in your browser with Pyodide.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div>
+      <h1>i8080-computer</h1>
+      <p class="tagline">A microcoded Intel 8080 and an OS written in 8080 assembly, running in your browser.
+        The same Python emulator as on the PC, via <a href="https://pyodide.org">Pyodide</a>.</p>
+    </div>
+    <a class="repo" href="https://github.com/alimed123/i8080-computer">
+      <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+      Source on GitHub</a>
+  </header>
+
+  <main>
+    <section class="machine">
+      <div class="toolbar">
+        <label>Speed
+          <select id="speed">
+            <option value="0.25">0.5 MHz</option>
+            <option value="1" selected>2 MHz (real 8080)</option>
+            <option value="4">8 MHz</option>
+            <option value="0">As fast as possible</option>
+          </select>
+        </label>
+        <button id="pause" type="button">Pause</button>
+        <button id="reset" type="button" title="The reset button: the CPU restarts at 0000H; memory and disk are kept">Reset</button>
+        <button id="power" type="button" title="Power off and on with a fresh starter disk">Fresh disk</button>
+        <button id="download" type="button" title="Download the emulated disk as disk.img (open it with python -m fs8080)">Download disk.img</button>
+        <span id="status" class="status" role="status">Starting…</span>
+      </div>
+      <div class="screen-wrap">
+        <canvas id="screen" tabindex="0" aria-label="The 8080's 80 by 25 text screen. Click it, then type."></canvas>
+        <div id="overlay" class="overlay"><div class="spinner"></div><p id="overlay-text">Loading Python and the 8080…</p></div>
+      </div>
+      <p class="hint">Click the screen, then type. Try <kbd>DIR</kbd>, <kbd>HI</kbd>, <kbd>FILES</kbd> (use the mouse!),
+        <kbd>EDIT NOTES.TXT</kbd> (<kbd>Ctrl</kbd>+<kbd>S</kbd> saves, <kbd>Esc</kbd> leaves) or <kbd>CLOCK</kbd>.</p>
+      <form id="typer" class="typer" autocomplete="off">
+        <input id="typer-input" placeholder="Or type a command here and press Enter (handy on phones)" aria-label="Type a command">
+        <button type="submit">Send</button>
+      </form>
+      <section class="panel help-panel">
+        <h2>Shell commands</h2>
+        <p class="small">The OS's own <code>HELP</code> text, read from <code>os8080/shell.asm</code> when the site is built:</p>
+        <pre id="help" class="help"></pre>
+      </section>
+    </section>
+
+    <aside>
+      <section class="panel">
+        <h2>CPU</h2>
+        <table class="regs" id="regs"><tbody></tbody></table>
+        <p class="next">Next: <code id="next">—</code></p>
+        <p class="meter" id="meter">—</p>
+      </section>
+      <section class="panel small">
+        <h2>What is this?</h2>
+        <p>An Intel 8080 simulated T-state by T-state, with a microcode control unit, running
+          <b>8080 OS</b>: a boot ROM, shell, file system, interrupt-driven clock, mouse,
+          an icon file manager and a full-screen text editor, all in 8080 assembly.
+          The disk is a fresh starter disk, kept in memory; nothing leaves your browser.</p>
+        <p><a href="https://github.com/alimed123/i8080-computer#readme">Read how it works →</a></p>
+        <p class="build" id="build"></p>
+      </section>
+    </aside>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
