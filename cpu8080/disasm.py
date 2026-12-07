@@ -11,9 +11,9 @@ show code, like the debugger in the browser demo:
 
 The 8080's instructions are 1 to 3 bytes long, so going backwards from an address is a
 guess: the same bytes can be read as different instructions depending on where you start.
-around() tries every start up to 3 bytes per instruction back and keeps the longest run
-of instructions that lands exactly on pc, which is right for ordinary code (and what a
-real monitor program would show, too).
+around() tries every start up to 3 bytes per instruction back and keeps the one farthest
+back whose instructions land exactly on pc: wrong guesses tend to fall back into step
+with the real instructions within a few bytes, so the longest reach is the safest bet.
 """
 
 from collections.abc import Callable, Mapping
@@ -113,7 +113,7 @@ def around(read: Read, pc: int, before: int = 6, after: int = 12,
     label = max((a for a in (labels or {}) if pc - reach <= a < pc), default=None)
     if label is not None and any(label in run for run in runs):
         runs = [run for run in runs if label in run]
-    earlier = max(runs, key=len, default=[])
+    earlier = runs[0] if runs else []  # the start farthest back that decodes into pc
     earlier = earlier[-before:] if before else []
     return [line(read, a, labels) for a in earlier] + lines(read, pc, 1 + after, labels)
 
