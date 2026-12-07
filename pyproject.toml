@@ -26,16 +26,18 @@ dependencies = []  # no runtime dependencies; tkinter (bundled with Python) is o
 [project.optional-dependencies]
 dev = ["pytest"]
 docs = ["pillow"]  # only for tools/render_screen.py (the screenshots)
+web = ["playwright"]  # only for web/e2e.py (the browser test of the web demo)
 
 [project.urls]
 Homepage = "https://github.com/alimed123/i8080-computer"
 Repository = "https://github.com/alimed123/i8080-computer"
 Issues = "https://github.com/alimed123/i8080-computer/issues"
+Demo = "https://alimed123.github.io/i8080-computer/"
 
 [tool.setuptools]
 # The OS sources (os8080/), disk files and examples are found relative to the source tree,
 # so use an editable install (pip install -e .) or just run from a clone.
-packages = ["cpu8080", "asm8080", "fs8080", "gui8080"]
+packages = ["cpu8080", "asm8080", "fs8080", "gui8080", "web8080"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
