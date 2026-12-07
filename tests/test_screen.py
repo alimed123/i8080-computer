@@ -262,11 +262,15 @@ def test_files_shows_every_file_as_an_icon(files):
 
 def test_the_arrow_keys_choose_a_file(files):
     assert chosen(files) == [NAMES[0]]
-    run(files, bytes([KEY_RIGHT, KEY_RIGHT, KEY_DOWN]))
+    run(files, bytes([KEY_RIGHT, KEY_RIGHT, KEY_DOWN]))  # 6 icons to a row
     assert chosen(files) == [NAMES[8]]
-    run(files, bytes([KEY_DOWN, KEY_RIGHT]))  # no file below it, or to its right
+    run(files, bytes([KEY_DOWN]))  # no file below it
     assert chosen(files) == [NAMES[8]]
-    run(files, bytes([KEY_UP, KEY_LEFT, KEY_LEFT, KEY_LEFT, KEY_UP]))  # and not past the start
+    run(files, bytes([KEY_LEFT, KEY_LEFT, KEY_DOWN]))
+    assert chosen(files) == [NAMES[12]] == [NAMES[-1]]
+    run(files, bytes([KEY_DOWN, KEY_RIGHT]))  # no file below the last one, or to its right
+    assert chosen(files) == [NAMES[-1]]
+    run(files, bytes([KEY_UP, KEY_UP, KEY_LEFT, KEY_UP]))  # and not past the start
     assert chosen(files) == [NAMES[0]]
 
 
