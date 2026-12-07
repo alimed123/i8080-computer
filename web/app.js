@@ -58,33 +58,137 @@ function draw() {
   }
 }
 
-// --- Panels -----------------------------------------------------------------------
+// --- The CPU panel and the debugger ------------------------------------------------
+// Everything shown here comes from web8080.WebMachine.debug() in the worker: the real
+// Python CPU's registers, its disassembler and its memory. The page only draws it.
 
 const hex = (v, n) => v.toString(16).toUpperCase().padStart(n, "0");
-function flags(f) {
-  return [["S", 0x80], ["Z", 0x40], ["A", 0x10], ["P", 0x04], ["C", 0x01]]
-    .map(([n, bit]) => (f & bit ? n : "·")).join("");
-}
+const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const REGS = [["A", 2], ["B", 2], ["C", 2], ["D", 2], ["E", 2], ["H", 2], ["L", 2], ["SP", 4], ["PC", 4]];
+const FLAGS = ["S", "Z", "AC", "P", "CY"];
+let lastView = null, paused = false, pauseReason = "";
 
 function showState(s) {
-  const rows = [
-    [["A", hex(s.A, 2)], ["F", hex(s.F, 2) + " " + flags(s.F)]],
-    [["B", hex(s.B, 2)], ["C", hex(s.C, 2)]],
-    [["D", hex(s.D, 2)], ["E", hex(s.E, 2)]],
-    [["H", hex(s.H, 2)], ["L", hex(s.L, 2)]],
-    [["SP", hex(s.SP, 4)], ["PC", hex(s.PC, 4)]],
-  ];
-  const body = $("regs").tBodies[0];
-  body.innerHTML = rows.map((pairs) => "<tr>" + pairs.map(([name, value]) => {
+  lastView = s;
+  $("dbg-regs").innerHTML = REGS.map(([name, digits]) => {
     const changed = prevState[name] !== undefined && prevState[name] !== s[name];
-    return `<td class="name">${name}</td><td class="val${changed ? " changed" : ""}">${value}</td>`;
-  }).join("") + "</tr>").join("");
+    return `<span class="reg"><span class="n">${name}</span><span class="v${changed ? " changed" : ""}">${hex(s[name], digits)}</span></span>`;
+  }).join("") +
+    `<span class="reg flags" title="Flags (F = ${hex(s.F, 2)}H)">` +
+    FLAGS.map((f) => `<span class="flag${s.flags[f] ? " on" : ""}" data-flag="${f}">${f}</span>`).join("") + `</span>` +
+    `<span class="reg stack" title="The top of the stack, from SP up"><span class="n">STACK</span><span class="v">${s.stack.map((w) => hex(w, 4)).join(" ")}</span></span>`;
   prevState = s;
+  const where = s.label ? ` (${s.label})` : "";
   $("next").textContent = s.stopped ? "stopped (HLT with interrupts off)"
-    : s.halted ? "HLT — waiting for an interrupt" : `${hex(s.PC, 4)}  ${s.next}`;
+    : s.halted ? "HLT — waiting for an interrupt" : `${hex(s.PC, 4)}  ${s.next}${where}`;
   const mhz = (s.hz / 1e6).toFixed(2);
   $("meter").textContent = `${mhz} MHz effective · ${Math.round(s.cycles).toLocaleString()} T-states · ` +
     `${s.instructions.toLocaleString()} instructions · 8080 time ${s.seconds.toFixed(1)} s · interrupts ${s.INTE ? "on" : "off"}`;
+  showCode(s);
+  showBreakpoints(s.breakpoints, s.breakpoint_labels);
+  if (s.memory) { memory.start = s.memory_start; memory.bytes = s.memory; drawMemory(); }
+  showDebugStatus();
+}
+
+function showCode(s) {
+  const bps = new Set(s.breakpoints);
+  $("code").innerHTML = s.code.map((line) => {
+    const cls = [line.address === s.PC ? "pc" : "", bps.has(line.address) ? "bp" : "",
+      line.address === s.PC && s.hit === s.PC ? "hit" : ""].filter(Boolean).join(" ");
+    const lbl = line.label ? esc(line.label) + ":" : "";
+    return `<li class="${cls}" data-address="${line.address}" title="${bps.has(line.address) ? "Clear" : "Set"} a breakpoint at ${hex(line.address, 4)}H">` +
+      `<span class="gut">●</span><span class="addr">${hex(line.address, 4)}</span><span class="bytes">${line.bytes}</span>` +
+      `<span class="lbl">${lbl}</span><span class="ins">${esc(line.text)}</span></li>`;
+  }).join("");
+}
+
+function showBreakpoints(list, names) {
+  $("bp-list").innerHTML = list.map((a, i) =>
+    `<span class="chip" data-address="${a}">● ${hex(a, 4)}${names[i] ? " " + esc(names[i]) : ""}` +
+    `<button type="button" aria-label="Remove the breakpoint at ${hex(a, 4)}H" title="Remove">×</button></span>`).join("") +
+    (list.length > 1 ? `<span class="chip clear-all"><button type="button" title="Remove all breakpoints">clear all</button></span>` : "");
+}
+
+function showDebugStatus() {
+  const pill = $("dbg-status"), s = lastView;
+  pill.classList.toggle("paused", paused);
+  pill.classList.toggle("hit", paused && pauseReason === "breakpoint");
+  let text = "running";
+  if (s && s.stopped) text = "stopped (HLT)";
+  else if (paused && pauseReason === "breakpoint" && s) text = `breakpoint · ${hex(s.PC, 4)}H${s.label ? " " + s.label : ""}`;
+  else if (paused) text = "paused";
+  else if (pauseReason === "step over") text = "stepping over…";
+  pill.textContent = text;
+  $("dbg-run").textContent = $("pause").textContent = paused ? "Run" : "Pause";
+  $("dbg-step").disabled = $("dbg-over").disabled = !ready;
+  document.body.dataset.paused = paused ? "1" : "0";
+}
+
+// The memory view: all 64 KB, 16 bytes a row, scrolled by the browser; only the rows in
+// sight are drawn, and the worker is asked for just those bytes.
+const MEM_ROWS = 0x10000 / 16;
+const memory = { start: 0xE000, bytes: null, rowHeight: 20, first: -1 };
+const memEl = $("mem");
+
+function memoryRowsInSight() { return Math.ceil(memEl.clientHeight / memory.rowHeight) + 2; }
+
+function requestMemory() {
+  const first = Math.floor(memEl.scrollTop / memory.rowHeight);
+  const rows = memoryRowsInSight();
+  memory.first = first;
+  if (ready) worker.postMessage({ type: "memory", start: first * 16, length: rows * 16 });
+}
+
+function drawMemory() {
+  const s = lastView, bytes = memory.bytes;
+  if (!bytes) return;
+  const pcLen = s && s.code ? (s.code.find((l) => l.address === s.PC) || { size: 1 }).size : 1;
+  const inRange = (a, from, n) => ((a - from) & 0xFFFF) < n;
+  const bps = new Set(s ? s.breakpoints : []);
+  const rows = Math.ceil(bytes.length / 16), html = [];
+  for (let r = 0; r < rows; r++) {
+    const base = (memory.start + r * 16) & 0xFFFF;
+    let cells = "", text = "";
+    for (let i = 0; i < 16; i++) {
+      const a = (base + i) & 0xFFFF, v = bytes[r * 16 + i];
+      if (v === undefined) break;
+      const cls = ["b", v === 0 ? "z" : "", s && inRange(a, s.PC, pcLen) ? "pc" : "",
+        s && inRange(a, s.SP, 2) ? "sp" : "", bps.has(a) ? "bp" : ""].filter(Boolean).join(" ");
+      cells += `<span class="${cls}">${hex(v, 2)}</span>`;
+      const c = v & 0x7F;
+      text += c >= 0x20 && c < 0x7F ? esc(String.fromCharCode(c)) : "·";
+    }
+    html.push(`<div class="mem-row"><span class="a">${hex(base, 4)}</span>${cells}<span class="t">${text}</span></div>`);
+  }
+  const rowsEl = $("mem-rows");
+  rowsEl.innerHTML = html.join("");
+  rowsEl.style.transform = `translateY(${Math.floor(memory.start / 16) * memory.rowHeight}px)`;
+}
+
+function scrollMemoryTo(address) {
+  memEl.scrollTop = Math.max(0, Math.floor((address & 0xFFFF) / 16) - 2) * memory.rowHeight;
+  requestMemory();
+}
+
+function setupMemory() {
+  const probe = document.createElement("div");
+  probe.className = "mem-row"; probe.textContent = "0";
+  $("mem-rows").append(probe);
+  memory.rowHeight = probe.getBoundingClientRect().height || 20;
+  probe.remove();
+  $("mem-spacer").style.height = `${MEM_ROWS * memory.rowHeight}px`;
+  memEl.scrollTop = (0xE000 / 16) * memory.rowHeight;
+}
+
+function setPaused(value) {
+  paused = value;
+  worker.postMessage({ type: "pause", paused });
+  showDebugStatus();
+}
+
+function badInput(input) {
+  input.classList.add("bad");
+  setTimeout(() => input.classList.remove("bad"), 1200);
 }
 
 function setStatus(text) { $("status").textContent = text; }
@@ -100,8 +204,24 @@ worker.onmessage = (event) => {
       $("overlay").classList.add("hidden");
       setStatus(`Running · loaded in ${msg.seconds.toFixed(1)} s · Python ${msg.python}`);
       document.body.dataset.ready = "1";
+      requestMemory();
+      showDebugStatus();
       canvas.focus();
       break;
+    case "paused":
+      paused = msg.paused; pauseReason = msg.reason || "";
+      setStatus(paused ? (pauseReason === "breakpoint" ? "Stopped at a breakpoint" : "Paused") : "Running");
+      showDebugStatus();
+      break;
+    case "goto": $("mem-input").value = ""; scrollMemoryTo(msg.address); break;
+    case "memory":
+      memory.start = msg.start; memory.bytes = msg.bytes; drawMemory();
+      break;
+    case "badAddress": {
+      const input = document.activeElement && document.activeElement.tagName === "INPUT" ? document.activeElement : $("bp-input");
+      badInput(input);
+      break;
+    }
     case "frame": video = msg.video; draw(); break;
     case "state": showState(msg.state); break;
     case "disk": {
@@ -165,13 +285,7 @@ $("typer").addEventListener("submit", (e) => {
 // --- Controls -----------------------------------------------------------------------
 
 $("speed").addEventListener("change", (e) => worker.postMessage({ type: "speed", speed: Number(e.target.value) }));
-let paused = false;
-$("pause").addEventListener("click", () => {
-  paused = !paused;
-  worker.postMessage({ type: "pause", paused });
-  $("pause").textContent = paused ? "Run" : "Pause";
-  setStatus(paused ? "Paused" : "Running");
-});
+$("pause").addEventListener("click", () => setPaused(!paused));
 $("reset").addEventListener("click", () => { worker.postMessage({ type: "reset" }); canvas.focus(); });
 $("power").addEventListener("click", () => {
   if (confirm("Power off and on with a fresh starter disk? Files you saved will be lost.")) {
@@ -179,6 +293,50 @@ $("power").addEventListener("click", () => {
   }
 });
 $("download").addEventListener("click", () => worker.postMessage({ type: "disk" }));
+
+// --- Debugger controls --------------------------------------------------------------
+
+$("dbg-run").addEventListener("click", () => setPaused(!paused));
+$("dbg-step").addEventListener("click", () => worker.postMessage({ type: "step" }));
+$("dbg-over").addEventListener("click", () => worker.postMessage({ type: "stepOver" }));
+$("dbg-reset").addEventListener("click", () => worker.postMessage({ type: "reset" }));
+$("code").addEventListener("click", (e) => {
+  const li = e.target.closest("li[data-address]");
+  if (li) worker.postMessage({ type: "breakpoint", address: Number(li.dataset.address) });
+});
+$("bp-list").addEventListener("click", (e) => {
+  if (!e.target.closest("button")) return;
+  const chip = e.target.closest(".chip");
+  if (chip.classList.contains("clear-all")) worker.postMessage({ type: "clearBreakpoints" });
+  else worker.postMessage({ type: "breakpoint", address: Number(chip.dataset.address), set: false });
+});
+$("bp-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const input = $("bp-input"), text = input.value.trim();
+  if (!text) return;
+  worker.postMessage({ type: "breakpoint", address: text, set: true });
+  input.value = "";
+});
+$("mem-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const text = $("mem-input").value.trim();
+  if (text) worker.postMessage({ type: "goto", text });
+});
+document.querySelectorAll("[data-goto]").forEach((button) => button.addEventListener("click", () => {
+  const where = button.dataset.goto, s = lastView;
+  if (where === "PC" || where === "SP") { if (s) scrollMemoryTo(s[where]); }
+  else if (where === "HL") { if (s) scrollMemoryTo((s.H << 8) | s.L); }
+  else scrollMemoryTo(parseInt(where, 16));
+}));
+let memTimer = 0;
+memEl.addEventListener("scroll", () => { clearTimeout(memTimer); memTimer = setTimeout(() => requestMemory(), 30); });
+window.addEventListener("resize", () => requestMemory());
+document.addEventListener("keydown", (e) => {
+  if (!ready || e.ctrlKey || e.metaKey || e.altKey) return;
+  const action = { F8: () => setPaused(!paused), F10: () => worker.postMessage({ type: "stepOver" }),
+                   F11: () => worker.postMessage({ type: "step" }) }[e.key];
+  if (action) { e.preventDefault(); action(); }
+});
 
 // For automated tests (web/e2e.py) and the curious: the screen as text.
 window.i8080 = {
@@ -193,6 +351,8 @@ window.i8080 = {
     return rows.join("\n");
   },
   get ready() { return ready; },
+  get debug() { return lastView; },   // the debugger's last view (registers, code...)
+  get paused() { return paused; },
 };
 
 // --- Help and build info ----------------------------------------------------------
@@ -205,4 +365,5 @@ fetch("build.json").then((r) => r.json()).then((info) => {
 
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(setupCanvas);
 setupCanvas();
+setupMemory();
 window.addEventListener("resize", () => { if (cell && (window.devicePixelRatio || 1) !== cell.dpr) setupCanvas(); });

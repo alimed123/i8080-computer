@@ -7,6 +7,7 @@ It writes:
     i8080.zip       the Python packages (cpu8080, asm8080, fs8080, web8080) and os8080/,
                     unpacked by Pyodide in the browser: the same code as on the PC
     boot.bin        the OS ROM, assembled here from os8080/boot.asm
+    labels.json     the ROM's code labels (PUTS, GETCHAR...), for the debugger's listing
     disk.img        a fresh starter disk (fs8080.starter), never anyone's own disk.img
     build.json      the HELP text from shell.asm, the commit, and the sizes
 """
@@ -24,9 +25,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from cpu8080.computer import rom_from_file  # noqa: E402
 from fs8080.starter import starter_image  # noqa: E402
 from web8080 import help_lines  # noqa: E402
+from web8080.machine import rom_and_labels  # noqa: E402
 
 PACKAGES = ["cpu8080", "asm8080", "fs8080", "web8080"]
 PAGE_FILES = ["index.html", "app.js", "worker.js", "style.css", "favicon.svg"]
@@ -61,8 +62,9 @@ def build(out: Path) -> dict:
         shutil.copy2(ROOT / "web" / name, out / name)
     (out / ".nojekyll").write_text("")
     python_zip(out / "i8080.zip")
-    rom = rom_from_file(ROOT / "os8080" / "boot.asm")
+    rom, labels = rom_and_labels(ROOT / "os8080" / "boot.asm")
     (out / "boot.bin").write_bytes(rom)
+    (out / "labels.json").write_text(json.dumps({f"{a:04X}": n for a, n in sorted(labels.items())}))
     (out / "disk.img").write_bytes(starter_image())
     info = {
         "commit": commit(),

@@ -31,7 +31,7 @@
             <option value="0">As fast as possible</option>
           </select>
         </label>
-        <button id="pause" type="button">Pause</button>
+        <button id="pause" type="button" title="Pause or run the CPU (F8)">Pause</button>
         <button id="reset" type="button" title="The reset button: the CPU restarts at 0000H; memory and disk are kept">Reset</button>
         <button id="power" type="button" title="Power off and on with a fresh starter disk">Fresh disk</button>
         <button id="download" type="button" title="Download the emulated disk as disk.img (open it with python -m fs8080)">Download disk.img</button>
@@ -47,6 +47,37 @@
         <input id="typer-input" placeholder="Or type a command here and press Enter (handy on phones)" aria-label="Type a command">
         <button type="submit">Send</button>
       </form>
+      <details class="panel debugger" id="debugger" open>
+        <summary><h2>Debugger</h2><span id="dbg-status" class="pill">running</span>
+          <span class="small dbg-sub">driven by the Python CPU in the worker</span></summary>
+        <div class="dbg-toolbar">
+          <button id="dbg-run" type="button" title="Pause or run (F8)">Pause</button>
+          <button id="dbg-step" type="button" title="Run one instruction (F11)">Step</button>
+          <button id="dbg-over" type="button" title="Step, but run a CALL or RST through to its return (F10)">Step over</button>
+          <button id="dbg-reset" type="button" title="The reset button: the CPU restarts at 0000H">Reset</button>
+          <form id="bp-form" class="bp-form" autocomplete="off">
+            <input id="bp-input" placeholder="Break at 0043H or PUTS" aria-label="Breakpoint address or label" spellcheck="false">
+            <button type="submit">Add</button>
+          </form>
+        </div>
+        <div id="bp-list" class="chips" aria-label="Breakpoints"></div>
+        <div class="dbg-regs" id="dbg-regs" aria-label="Registers"></div>
+        <div class="dbg-grid">
+          <section class="dbg-code">
+            <h3>Code <span class="small">click a line to set or clear a breakpoint</span></h3>
+            <ol id="code" class="code" aria-label="Disassembly around PC"></ol>
+          </section>
+          <section class="dbg-mem">
+            <h3>Memory
+              <span class="mem-jump">
+                <button type="button" data-goto="PC">PC</button><button type="button" data-goto="SP">SP</button><button type="button" data-goto="HL">HL</button><button type="button" data-goto="E000">Screen</button><button type="button" data-goto="2100">Program</button>
+                <form id="mem-form" class="mem-form" autocomplete="off"><input id="mem-input" placeholder="Go to" aria-label="Go to address" spellcheck="false"></form>
+              </span></h3>
+            <div id="mem" class="mem" tabindex="0" aria-label="Memory, 16 bytes a row"><div id="mem-spacer" class="mem-spacer"><div id="mem-rows" class="mem-rows"></div></div></div>
+            <p class="small legend"><span class="hl-pc">PC</span> <span class="hl-sp">SP</span> <span class="hl-bp">breakpoint</span></p>
+          </section>
+        </div>
+      </details>
       <section class="panel help-panel">
         <h2>Shell commands</h2>
         <p class="small">The OS's own <code>HELP</code> text, read from <code>os8080/shell.asm</code> when the site is built:</p>
@@ -57,9 +88,10 @@
     <aside>
       <section class="panel">
         <h2>CPU</h2>
-        <table class="regs" id="regs"><tbody></tbody></table>
         <p class="next">Next: <code id="next">—</code></p>
         <p class="meter" id="meter">—</p>
+        <p class="small">Registers, flags, code and memory are in the <a href="#debugger">debugger</a> under the screen.
+          Keys: <kbd>F8</kbd> run/pause, <kbd>F10</kbd> step over, <kbd>F11</kbd> step.</p>
       </section>
       <section class="panel small">
         <h2>What is this?</h2>
