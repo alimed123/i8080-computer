@@ -10,7 +10,7 @@ to the 8080 (it shows them itself). Ctrl+C stops the machine.
 import argparse
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, TextIO
@@ -29,6 +29,7 @@ class RunResult:
     instructions: int
     cycles: int
     halted: bool  # stopped for good: halted with interrupts off
+    breakpoint: bool = False  # stopped because PC reached one of the breakpoints
 
 
 class Computer:
@@ -53,7 +54,9 @@ class Computer:
 
     def run(self, max_cycles: int | None = None,
             on_output: Callable[[str], None] | None = None,
-            until_idle: bool = False) -> RunResult:
+            until_idle: bool = False,
+            breakpoints: Container[int] | None = None,
+            max_instructions: int | None = None) -> RunResult:
         """Run until the CPU stops (HLT with interrupts off), or for max_cycles T-states.
         on_output gets console text as it appears.
 
@@ -63,6 +66,10 @@ class Computer:
 
         While the CPU waits in HLT for an interrupt, nothing happens on the bus, so the time
         until the next timer tick passes at once instead of T-state by T-state.
+
+        For debuggers: with breakpoints (addresses), stop when an instruction ends with PC
+        at one of them, before that instruction runs (the instruction already at PC when
+        run() starts does not count). With max_instructions, stop after that many.
         """
         cpu, console, interrupts = self.cpu, self.console, self.bus.interrupts
         datapath, step = cpu.datapath, cpu.step  # looked up once: this loop runs millions of times
@@ -71,6 +78,8 @@ class Computer:
         printed = len(console.output)
         waits = console.waits
         instructions = 0
+        watch = bool(breakpoints) or max_instructions is not None
+        read_pc = datapath.regs.read16
         while cpu.cycles < limit:
             if datapath.halted:
                 if not datapath.inte:
@@ -94,6 +103,11 @@ class Computer:
                     printed = len(console.output)
                 if until_idle and console.waits != waits:
                     break
+                if watch:
+                    if breakpoints and read_pc("PC") in breakpoints:
+                        return RunResult(instructions, cpu.cycles - start, cpu.stopped, True)
+                    if max_instructions is not None and instructions >= max_instructions:
+                        break
         return RunResult(instructions, cpu.cycles - start, cpu.stopped)
 
 

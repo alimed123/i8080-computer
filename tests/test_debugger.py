@@ -1,0 +1,173 @@
+"""The debugger's back end: Computer.run() with breakpoints or an instruction budget, and
+WebMachine's step, step over, breakpoints and debug view (what the browser demo shows)."""
+
+import pytest
+
+from asm8080 import assemble
+from cpu8080.computer import Computer, rom_from_program
+from web8080 import WebMachine
+from web8080.machine import rom_and_labels
+
+PROGRAM = """
+        ORG     0000H
+        LXI     SP,4000H
+        MVI     B,3
+LOOP:   CALL    TWICE
+        DCR     B
+        JNZ     LOOP
+        HLT
+TWICE:  ADD     A               ; A = 2 * A + 1, with a call inside
+        CALL    ONE
+        RET
+ONE:    INR     A
+        RET
+"""
+
+
+@pytest.fixture
+def program():
+    return assemble(PROGRAM)
+
+
+def machine(program) -> Computer:
+    return Computer(rom_from_program(program))
+
+
+def pc(computer: Computer) -> int:
+    return computer.cpu.datapath.regs.read16("PC")
+
+
+def test_run_stops_at_a_breakpoint_before_the_instruction_runs(program):
+    computer = machine(program)
+    result = computer.run(breakpoints={program.symbols["ONE"]})
+    assert result.breakpoint and not result.halted
+    assert pc(computer) == program.symbols["ONE"]
+    assert computer.cpu.datapath.read8("A") == 0  # ADD A ran; INR A has not
+
+
+def test_run_does_not_stop_at_the_breakpoint_it_starts_on(program):
+    computer = machine(program)
+    one = program.symbols["ONE"]
+    computer.run(breakpoints={one})
+    computer.run(breakpoints={one})  # the second call of ONE
+    assert pc(computer) == one and computer.cpu.datapath.read8("A") == 2  # 0+1, then 2*1
+
+
+def test_run_counts_instructions(program):
+    computer = machine(program)
+    result = computer.run(max_instructions=2)
+    assert result.instructions == 2 and pc(computer) == program.symbols["LOOP"]
+
+
+def test_run_without_breakpoints_runs_to_the_end(program):
+    computer = machine(program)
+    result = computer.run()
+    assert result.halted and not result.breakpoint
+    assert computer.cpu.datapath.read8("A") == 7  # 0 -> 1 -> 3 -> 7
+
+
+def web(program) -> WebMachine:
+    return WebMachine(rom_from_program(program), labels={a: n for n, a in program.symbols.items()})
+
+
+def test_step_runs_one_instruction(program):
+    m = web(program)
+    m.step()
+    assert m.state()["PC"] == 3
+    m.step()
+    assert m.state()["PC"] == program.symbols["LOOP"] and m.state()["B"] == 3
+
+
+def test_step_over_runs_the_call_to_its_end(program):
+    m = web(program)
+    m.step(), m.step()
+    assert m.step_over() is True  # at CALL TWICE: it runs, the page lets it go
+    m.run(100_000, max_seconds=5)
+    state = m.state()
+    assert state["PC"] == program.symbols["LOOP"] + 3 and m.hit == state["PC"]
+    assert state["A"] == 1 and state["SP"] == 0x4000
+    assert m.step_over() is False  # DCR B is not a call: a plain step
+    assert m.state()["B"] == 2
+
+
+def test_step_over_a_recursive_call_waits_for_the_same_depth():
+    program = assemble("""
+        ORG     0
+        LXI     SP,4000H
+        MVI     A,3
+        CALL    DOWN
+AFTER:  HLT
+DOWN:   DCR     A               ; calls itself until A is 0
+        RZ
+        CALL    DOWN
+        RET
+""")
+    m = web(program)
+    m.step(), m.step()
+    m.step(), m.step()          # into DOWN: DCR A
+    m.step()                    # RZ (not taken)
+    assert m.state()["PC"] == program.symbols["DOWN"] + 2  # at CALL DOWN, A = 2
+    m.step_over()
+    m.run(100_000, max_seconds=5)
+    state = m.state()
+    assert state["PC"] == program.symbols["DOWN"] + 5 and state["A"] == 0
+    assert state["SP"] == 0x4000 - 2  # still inside the first DOWN, not a deeper one
+
+
+def test_breakpoints_toggle_and_stop_run(program):
+    m = web(program)
+    one = program.symbols["ONE"]
+    assert m.toggle_breakpoint(one) is True
+    m.run(100_000, max_seconds=5)
+    assert m.hit == one and m.state()["PC"] == one
+    m.run(100_000, max_seconds=5)
+    assert m.hit == one and m.state()["A"] == 2
+    assert m.toggle_breakpoint(one) is False
+    m.run(100_000, max_seconds=5)
+    assert m.hit is None and m.state()["stopped"]
+
+
+def test_debug_view(program):
+    m = web(program)
+    m.toggle_breakpoint(program.symbols["TWICE"])
+    m.step(), m.step()
+    view = m.debug(memory_start=0, memory_length=32)
+    assert view["flags"] == {"S": 0, "Z": 0, "AC": 0, "P": 0, "CY": 0}
+    assert view["memory"] == bytes(m.computer.bus.memory[:32])
+    assert view["breakpoints"] == [program.symbols["TWICE"]]
+    assert view["label"] == "LOOP"
+    texts = [line["text"] for line in view["code"]]
+    assert "CALL TWICE" in texts and "JNZ LOOP" in texts
+    at_pc = next(line for line in view["code"] if line["address"] == view["PC"])
+    assert at_pc["label"] == "LOOP" and at_pc["bytes"] == "CD 0D 00"
+    assert view["code"][0]["address"] == 0  # the instructions before PC are there too
+    assert view["stack"][0] == m.computer.bus.memory[0x4000] | m.computer.bus.memory[0x4001] << 8
+
+
+def test_memory_wraps_around():
+    m = WebMachine(rom_from_program(assemble(" ORG 0\n DB 1,2,3\n")))
+    m.computer.bus.memory[0xFFFF] = 0x99
+    assert m.memory(0xFFFF, 3) == bytes([0x99, 1, 2])
+
+
+def test_the_os_rom_comes_with_its_labels():
+    rom, labels = rom_and_labels()
+    names = set(labels.values())
+    assert {"BOOT", "SHELL", "PUTCHAR", "GETCHAR", "PUTS"} <= names
+    assert all(address < 0x2000 for address in labels)
+    m = WebMachine(rom, labels={})
+    m.load_labels('{"0043": "SYS_PUTS"}')
+    assert m.labels == {0x43: "SYS_PUTS"}
+
+
+def test_a_breakpoint_in_the_os_stops_the_booted_machine():
+    m = WebMachine()
+    m.run(3_000_000, max_seconds=30)
+    putchar = next(a for a, n in m.labels.items() if n == "PUTCHAR")
+    m.toggle_breakpoint(putchar)
+    m.type_text("HI\n")
+    m.run(3_000_000, max_seconds=30)
+    assert m.hit == putchar and m.state()["PC"] == putchar
+    before = m.state()["PC"]
+    m.step()
+    assert m.state()["PC"] != before

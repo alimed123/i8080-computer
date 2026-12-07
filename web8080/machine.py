@@ -5,14 +5,20 @@ cpu8080 / asm8080 / fs8080 code as on the PC, not a rewrite. The page sends key 
 and mouse moves; the worker runs the machine in short slices and sends back what the
 screen shows (video memory, the text cursor and the mouse pointer) and the registers.
 
+It is also the debugger's back end: breakpoints, single steps and step over, the code
+around PC and a window on memory all come from the real CPU here, not from the page.
+
 Nothing here needs a browser, so it is tested with pytest like everything else.
 """
 
+import json
 import re
 import time
 from pathlib import Path
 
-from cpu8080.computer import Computer, rom_from_file
+from asm8080 import assemble_file
+from cpu8080 import disasm
+from cpu8080.computer import Computer, rom_from_program
 from cpu8080.disk import Disk
 from cpu8080.interrupts import CLOCK_HZ
 from cpu8080.keys import (KEY_DELETE, KEY_DOWN, KEY_END, KEY_HOME, KEY_LEFT, KEY_PAGE_DOWN,
@@ -34,6 +40,15 @@ BROWSER_KEYS = {
 }
 
 CHUNK = 20_000  # T-states run between two looks at the wall clock
+STEP_CYCLES = 4_000_000  # a single step gives up after this long in HLT (2 s of 8080 time)
+FLAG_BITS = (("S", 0x80), ("Z", 0x40), ("AC", 0x10), ("P", 0x04), ("CY", 0x01))
+
+
+def rom_and_labels(path: Path = BOOT_ROM) -> tuple[bytes, dict[int, str]]:
+    """The OS ROM, assembled, and the names of its code addresses (for the debugger)."""
+    program = assemble_file(path)
+    labels = {a: name for a, name in disasm.code_labels(program).items() if a < 0x2000}
+    return rom_from_program(program), labels
 
 
 def browser_key_code(key: str, ctrl: bool = False) -> int | None:
@@ -66,10 +81,20 @@ def help_lines(shell: Path = SHELL) -> list[str]:
 class WebMachine:
     """One computer: the OS ROM and a disk, run in slices by the page's loop."""
 
-    def __init__(self, rom: bytes | None = None, disk_image: bytes | None = None) -> None:
-        self.rom = rom if rom is not None else rom_from_file(BOOT_ROM)
+    def __init__(self, rom: bytes | None = None, disk_image: bytes | None = None,
+                 labels: dict[int, str] | None = None) -> None:
+        if rom is None:
+            rom, built = rom_and_labels()
+            labels = built if labels is None else labels
+        self.rom = rom
+        self.labels: dict[int, str] = labels or {}
         self.disk_image = disk_image if disk_image is not None else starter_image()
+        self.breakpoints: set[int] = set()
         self.power_on()
+
+    def load_labels(self, text: str) -> None:
+        """Labels as JSON, {"hex address": "NAME"} (what web/build.py writes)."""
+        self.labels = {int(address, 16): name for address, name in json.loads(text).items()}
 
     def power_on(self, fresh_disk: bool = False) -> None:
         """Start over: a new machine. The disk keeps what was saved unless fresh_disk."""
@@ -79,28 +104,135 @@ class WebMachine:
             self.disk.data[:] = self.disk_image
         self.computer = Computer(self.rom, disk=self.disk)
         self.instructions = 0
+        self.hit: int | None = None   # the breakpoint the last run() stopped at
+        self._over: tuple[int, int] | None = None  # step over: (return address, SP)
 
     def reset(self) -> None:
         """The reset button: the CPU starts again at 0000H; memory and disk are kept."""
         self.computer.reset()
+        self.hit, self._over = None, None
 
     # --- Running -------------------------------------------------------------------
 
     def run(self, cycles: int, max_seconds: float = 0.03) -> int:
         """Run up to `cycles` T-states, but stop after about max_seconds of wall time.
-        Returns how many T-states ran. Time the CPU spends waiting in HLT passes at once."""
-        computer = self.computer
-        start = computer.cpu.cycles
+        Returns how many T-states ran. Time the CPU spends waiting in HLT passes at once.
+
+        With breakpoints set (or a step over going on), it stops when PC reaches one, and
+        `hit` says which; the instruction there has not run yet. Running again from a
+        breakpoint first runs that instruction, so it does not stop at once."""
+        computer, cpu = self.computer, self.computer.cpu
+        regs = cpu.datapath.regs
+        start = cpu.cycles
         deadline = time.perf_counter() + max_seconds
-        while not computer.cpu.stopped:
-            left = cycles - (computer.cpu.cycles - start)
+        self.hit = None
+        stops = self.breakpoints | ({self._over[0]} if self._over else set())
+        if stops and regs.read16("PC") in stops and not cpu.stopped:
+            self._step(cycles)
+            if self._stops_here():
+                return cpu.cycles - start
+        while not cpu.stopped:
+            left = cycles - (cpu.cycles - start)
             if left <= 0:
                 break
-            self.instructions += computer.run(max_cycles=min(left, CHUNK)).instructions
-            if time.perf_counter() >= deadline:
+            result = computer.run(max_cycles=min(left, CHUNK), breakpoints=stops or None)
+            self.instructions += result.instructions
+            if result.breakpoint and not self._stops_here():
+                # The return address of a call being stepped over, but reached inside a
+                # deeper (recursive) call of it: run on.
+                self._step(cycles)
+                if self._stops_here():
+                    break
+            if self.hit is not None or time.perf_counter() >= deadline:
                 break
         computer.console.output.clear()  # the screen shows it all; don't let this grow
-        return computer.cpu.cycles - start
+        return cpu.cycles - start
+
+    # --- Debugging -----------------------------------------------------------------
+
+    def _stops_here(self) -> bool:
+        """Is PC at a breakpoint, or back from the call being stepped over? Sets hit."""
+        regs = self.computer.cpu.datapath.regs
+        pc = regs.read16("PC")
+        if self._over and pc == self._over[0] and regs.read16("SP") >= self._over[1]:
+            self._over = None
+        elif pc not in self.breakpoints:
+            return False
+        self._over = None
+        self.hit = pc
+        return True
+
+    def _step(self, max_cycles: int = STEP_CYCLES) -> int:
+        result = self.computer.run(max_cycles=max_cycles, max_instructions=1)
+        self.instructions += result.instructions
+        return result.instructions
+
+    def step(self) -> int:
+        """Run one instruction (if the CPU waits in HLT, until an interrupt wakes it and
+        the first instruction of the handler has run). Returns the instructions run."""
+        self.hit, self._over = None, None
+        ran = self._step()
+        self.computer.console.output.clear()
+        return ran
+
+    def step_over(self) -> bool:
+        """Step, but run a CALL, Ccc or RST through to its return. Returns True when that
+        started (the page then lets it run; run() stops at the return address), False when
+        it was a plain step."""
+        cpu = self.computer.cpu
+        regs = cpu.datapath.regs
+        read = self._read
+        pc = regs.read16("PC")
+        if cpu.halted or not disasm.is_call(read, pc):
+            self.step()
+            return False
+        self.hit = None
+        self._over = ((pc + disasm.size(read, pc)) & 0xFFFF, regs.read16("SP"))
+        return True
+
+    def toggle_breakpoint(self, address: int) -> bool:
+        """Set a breakpoint at address, or clear the one there. True if it is now set."""
+        address &= 0xFFFF
+        if address in self.breakpoints:
+            self.breakpoints.discard(address)
+            return False
+        self.breakpoints.add(address)
+        return True
+
+    def clear_breakpoints(self) -> None:
+        self.breakpoints.clear()
+
+    def _read(self, address: int) -> int:
+        return self.computer.bus.memory[address & 0xFFFF]
+
+    def memory(self, start: int, length: int) -> bytes:
+        """`length` bytes of memory from `start` (wrapping at FFFFH)."""
+        memory = self.computer.bus.memory
+        start &= 0xFFFF
+        end = start + max(0, min(length, 0x10000))
+        if end <= 0x10000:
+            return bytes(memory[start:end])
+        return bytes(memory[start:]) + bytes(memory[:end - 0x10000])
+
+    def debug(self, memory_start: int = 0, memory_length: int = 256,
+              before: int = 7, after: int = 14) -> dict:
+        """Everything the debugger panel shows: state(), the flags one by one, the code
+        around PC, the top of the stack, the breakpoints and a window on memory."""
+        state = self.state()
+        read = self._read
+        f, sp = state["F"], state["SP"]
+        code = disasm.around(read, state["PC"], before, after, self.labels)
+        return state | {
+            "flags": {name: int(bool(f & bit)) for name, bit in FLAG_BITS},
+            "code": [line.as_dict() for line in code],
+            "stack": [read(sp + 2 * i) | read(sp + 2 * i + 1) << 8 for i in range(6)],
+            "breakpoints": sorted(self.breakpoints),
+            "hit": self.hit,
+            "over": self._over is not None,
+            "label": self.labels.get(state["PC"]),
+            "memory_start": memory_start & 0xFFFF,
+            "memory": self.memory(memory_start, memory_length),
+        }
 
     # --- Input ---------------------------------------------------------------------
 
