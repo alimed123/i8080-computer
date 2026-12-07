@@ -33,7 +33,9 @@ jobs:
       - name: Build the site (OS ROM and a fresh starter disk are made here)
         run: python web/build.py --out _site
       - name: Install Chromium
-        run: python -m playwright install --with-deps chromium
+        # The runner image already has Chrome's system libraries, so skip --with-deps
+        # (the apt step alone took ~8 minutes).
+        run: python -m playwright install chromium
       - name: Test the built site in a real browser
         run: python web/e2e.py _site --shots e2e-screenshots
       - name: Keep the screenshots
