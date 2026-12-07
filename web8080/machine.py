@@ -23,7 +23,6 @@ from cpu8080.disk import Disk
 from cpu8080.interrupts import CLOCK_HZ
 from cpu8080.keys import (KEY_DELETE, KEY_DOWN, KEY_END, KEY_HOME, KEY_LEFT, KEY_PAGE_DOWN,
                           KEY_PAGE_UP, KEY_RIGHT, KEY_UP)
-from cpu8080.opcodes import disassemble
 from cpu8080.screen import COLUMNS, ROWS, SCREEN_END, SCREEN_START, glyph
 from fs8080.starter import starter_image
 
@@ -199,8 +198,24 @@ class WebMachine:
         self.breakpoints.add(address)
         return True
 
+    def set_breakpoint(self, address: int, on: bool = True) -> None:
+        if on:
+            self.breakpoints.add(address & 0xFFFF)
+        else:
+            self.breakpoints.discard(address & 0xFFFF)
+
     def clear_breakpoints(self) -> None:
         self.breakpoints.clear()
+
+    def address_of(self, text: str) -> int | None:
+        """An address typed in the page: hex (0043, 43H, 0x43, $43) or a label (PUTS).
+        None if it is neither."""
+        text = text.strip()
+        by_name = {name.upper(): address for address, name in self.labels.items()}
+        if text.upper() in by_name:
+            return by_name[text.upper()]
+        digits = re.fullmatch(r"(?:0x|\$)?([0-9A-Fa-f]{1,4})[Hh]?", text)
+        return int(digits.group(1), 16) if digits else None
 
     def _read(self, address: int) -> int:
         return self.computer.bus.memory[address & 0xFFFF]
@@ -227,6 +242,7 @@ class WebMachine:
             "code": [line.as_dict() for line in code],
             "stack": [read(sp + 2 * i) | read(sp + 2 * i + 1) << 8 for i in range(6)],
             "breakpoints": sorted(self.breakpoints),
+            "breakpoint_labels": [self.labels.get(a) for a in sorted(self.breakpoints)],
             "hit": self.hit,
             "over": self._over is not None,
             "label": self.labels.get(state["PC"]),
@@ -276,7 +292,7 @@ class WebMachine:
         cpu = self.computer.cpu
         dp, regs = cpu.datapath, cpu.datapath.regs
         pc = regs.read16("PC")
-        text, _ = disassemble(lambda a: self.computer.bus.memory[a & 0xFFFF], pc)
+        text = disasm.line(self._read, pc, self.labels).text
         values = {name: dp.read8(name) for name in ("A", "B", "C", "D", "E", "H", "L")}
         return values | {
             "F": dp.f, "SP": regs.read16("SP"), "PC": pc, "INTE": int(dp.inte),

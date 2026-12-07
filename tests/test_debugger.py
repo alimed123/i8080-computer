@@ -123,6 +123,9 @@ def test_breakpoints_toggle_and_stop_run(program):
     m.run(100_000, max_seconds=5)
     assert m.hit == one and m.state()["A"] == 2
     assert m.toggle_breakpoint(one) is False
+    m.set_breakpoint(one), m.set_breakpoint(one)
+    assert m.breakpoints == {one}
+    m.set_breakpoint(one, False)
     m.run(100_000, max_seconds=5)
     assert m.hit is None and m.state()["stopped"]
 
@@ -135,6 +138,8 @@ def test_debug_view(program):
     assert view["flags"] == {"S": 0, "Z": 0, "AC": 0, "P": 0, "CY": 0}
     assert view["memory"] == bytes(m.computer.bus.memory[:32])
     assert view["breakpoints"] == [program.symbols["TWICE"]]
+    assert view["breakpoint_labels"] == ["TWICE"]
+    assert view["next"] == "CALL TWICE"  # with the label, as in the listing
     assert view["label"] == "LOOP"
     texts = [line["text"] for line in view["code"]]
     assert "CALL TWICE" in texts and "JNZ LOOP" in texts
@@ -171,3 +176,12 @@ def test_a_breakpoint_in_the_os_stops_the_booted_machine():
     before = m.state()["PC"]
     m.step()
     assert m.state()["PC"] != before
+
+
+@pytest.mark.parametrize(("text", "address"), [
+    ("0043", 0x43), ("43H", 0x43), ("0x43", 0x43), ("$43", 0x43), (" ffff ", 0xFFFF),
+    ("PUTS", 0x0100), ("puts", 0x0100), ("10000", None), ("XYZ", None), ("", None),
+])
+def test_address_of(text, address):
+    m = WebMachine(rom_from_program(assemble(" ORG 0\n HLT\n")), labels={0x0100: "PUTS"})
+    assert m.address_of(text) == address
