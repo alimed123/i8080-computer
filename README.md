@@ -1,9 +1,14 @@
 # cpu8080 — an Intel 8080, from microcode to operating system
 
+[![Try it in your browser](https://img.shields.io/badge/%E2%96%B6%20try%20it-in%20your%20browser-7ee2a8)](https://alimed123.github.io/i8080-computer/)
 [![CI](https://github.com/alimed123/i8080-computer/actions/workflows/ci.yml/badge.svg)](https://github.com/alimed123/i8080-computer/actions/workflows/ci.yml)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![No runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-none-brightgreen)
+[![Pages](https://github.com/alimed123/i8080-computer/actions/workflows/pages.yml/badge.svg)](https://github.com/alimed123/i8080-computer/actions/workflows/pages.yml)
+
+**▶ [Try it in your browser](https://alimed123.github.io/i8080-computer/)**: boot the OS, type `DIR`, `HI`
+or `FILES`, and edit a file, all on the real emulator running in your browser. There is nothing to install.
 
 A complete tiny computer, built bottom-up in Python and 8080 assembly:
 
@@ -15,6 +20,8 @@ A complete tiny computer, built bottom-up in Python and 8080 assembly:
 - **a small operating system written in 8080 assembly**: boot ROM, shell, interrupts,
   80×25 text screen, mouse, file manager, program loader and a full-screen text editor,
 - a **tkinter GUI** to watch it all run: registers, memory, control signals, and the screen,
+- a **[browser demo](https://alimed123.github.io/i8080-computer/)** that runs the same Python code
+  under Pyodide,
 - and **3,300+ tests**, including the historic 8080 diagnostics (TST8080, 8080PRE, CPUTEST).
 
 It started as the *reference model* for a later VHDL/FPGA build of the same machine, so the
@@ -237,6 +244,44 @@ TEXT:   DB      'Hi! I was loaded from the disk.',0
 
 Assemble it, put it on a disk with `fs8080 … put`, boot the OS, and type its name.
 
+## Run it in the browser
+
+**Live:** <https://alimed123.github.io/i8080-computer/>
+
+<p align="center">
+  <img src="docs/images/web-demo.png" alt="The browser demo: the 8080 OS after DIR and SUM 100, with the CPU register panel" width="760">
+</p>
+
+The web demo does not port the emulator to JavaScript. It runs **the same Python packages**
+(`cpu8080`, `asm8080`, `fs8080`) in the browser with [Pyodide](https://pyodide.org)
+(CPython compiled to WebAssembly):
+
+- **Build** (`python web/build.py`, run by [`pages.yml`](.github/workflows/pages.yml) on every push):
+  assembles the OS ROM from `os8080/boot.asm`, makes a **fresh starter disk** with `fs8080.starter`,
+  zips the Python packages, and reads the shell's `HELP` text from `shell.asm` for the help panel.
+- **Run:** a module **Web Worker** (`web/worker.js`) loads Pyodide and
+  [`web8080`](web8080/machine.py), a thin layer over `Computer`. Each step of its loop runs a
+  time-boxed slice of T-states sized to the chosen clock (2 MHz by default) and posts video
+  memory, the cursor and the mouse pointer, so the page never freezes. Time the CPU spends in `HLT`
+  waiting for an interrupt passes at once, just as on the PC.
+- **Draw and input:** the page (`web/app.js`) draws the 80×25 screen on a `<canvas>` with the
+  OS's own character set, including inverse video and the hardware mouse pointer. Keys, including
+  arrows, Ctrl+S and Esc, and the mouse go to the emulated keyboard and mouse ports.
+- **Tests:** `tests/test_web8080.py` checks the glue under pytest. `web/e2e.py` serves the built
+  site and drives it in headless Chromium. It waits for the prompt, then runs `DIR` and `SUM`,
+  saves a file in `EDIT`, and clicks an icon in `FILES`. The deploy only goes out if that passes.
+
+```bash
+pip install -e ".[dev,web]" && python -m playwright install chromium
+python web/build.py --out _site                # then serve it: python -m http.server -d _site
+python web/e2e.py _site                        # the browser test
+```
+
+The first visit downloads about 12–13 MB (Pyodide and the Python standard library, from the
+jsDelivr CDN), and later visits are cached. It needs a current browser with WebAssembly and
+module workers, such as recent Chrome, Edge, Firefox or Safari (CI tests it in headless Chromium).
+On phones, use the command box under the screen to type.
+
 ## Project layout
 
 ```
@@ -248,6 +293,8 @@ gui8080/      tkinter front end: app, screen window, and session (the testable w
 os8080/       the OS in 8080 assembly: boot.asm includes shell, filecmds, fm, filecalls, fs, disk,
               screen, mouse, console, interrupts, … ; files/ holds the starter-disk programs
 examples/     hello.asm — a small program to experiment with
+web8080/      glue for the browser demo (runs under Pyodide; tested with pytest)
+web/          the browser demo: page, worker, build script (build.py) and browser test (e2e.py)
 tools/        render_screen.py — headless screen-to-PNG/GIF renderer
 docs/         design.md (the full design document) and images/
 tests/        pytest suite; tests/roms/ holds third-party 8080 diagnostics (see below)
