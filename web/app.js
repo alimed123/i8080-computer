@@ -28,6 +28,62 @@ function setupCanvas() {
   draw();
 }
 
+// Box-drawing and block characters are drawn as rectangles, not with the font: font
+// glyphs rarely fill a whole cell (the rows here are 1.25 x the font size), so lines
+// and frames would have gaps between rows. Drawn like this they join up seamlessly, the
+// way the font ROM of a real text-mode display draws them.
+// Each entry: single-line arms [up, right, down, left], or "double" corners/lines, or a
+// block fill.
+const LINES = {
+  "─": [0, 1, 0, 1], "│": [1, 0, 1, 0], "┌": [0, 1, 1, 0], "┐": [0, 0, 1, 1], "└": [1, 1, 0, 0],
+  "┘": [1, 0, 0, 1], "├": [1, 1, 1, 0], "┤": [1, 0, 1, 1], "┬": [0, 1, 1, 1], "┴": [1, 1, 0, 1],
+  "┼": [1, 1, 1, 1],
+};
+const DOUBLE = { "═": "h", "║": "v", "╔": [1, 1], "╗": [-1, 1], "╚": [1, -1], "╝": [-1, -1] };
+const BLOCKS = { "█": [0, 1, 1], "▀": [0, 0.5, 1], "▄": [0.5, 1, 1], "░": [0, 1, 0.25], "▒": [0, 1, 0.5], "▓": [0, 1, 0.75] };
+
+// Snap to device pixels so neighbouring cells meet exactly, at any zoom.
+const snap = (v) => Math.round(v * cell.dpr) / cell.dpr;
+function rect(x0, y0, x1, y1) {
+  const a = snap(x0), b = snap(y0);
+  ctx.fillRect(a, b, Math.max(snap(x1) - a, 1 / cell.dpr), Math.max(snap(y1) - b, 1 / cell.dpr));
+}
+
+function drawGraphic(ch, x, y, w, h) {
+  const t = Math.max(1, Math.round(h / 14));          // line thickness
+  const cx = x + Math.floor(w / 2), cy = y + Math.floor(h / 2);
+  const hline = (yy, x0, x1) => rect(Math.min(x0, x1), yy - t / 2, Math.max(x0, x1), yy + t / 2);
+  const vline = (xx, y0, y1) => rect(xx - t / 2, Math.min(y0, y1), xx + t / 2, Math.max(y0, y1));
+  const arms = LINES[ch];
+  if (arms) {
+    const [up, right, down, left] = arms;
+    if (left || right) hline(cy, left ? x : cx - t / 2, right ? x + w : cx + t / 2);
+    if (up || down) vline(cx, up ? y : cy - t / 2, down ? y + h : cy + t / 2);
+    return true;
+  }
+  const double = DOUBLE[ch];
+  if (double) {
+    const g = Math.max(t + 1, Math.round(w / 5));    // half the gap between the two lines
+    if (double === "h") { hline(cy - g, x, x + w); hline(cy + g, x, x + w); return true; }
+    if (double === "v") { vline(cx - g, y, y + h); vline(cx + g, y, y + h); return true; }
+    const [hd, vd] = double;                          // which way the arms go: right/left, down/up
+    const edgeX = hd > 0 ? x + w : x, edgeY = vd > 0 ? y + h : y;
+    // the outer line, then the inner one
+    hline(cy - vd * g, cx - hd * (g + t / 2), edgeX); vline(cx - hd * g, cy - vd * (g + t / 2), edgeY);
+    hline(cy + vd * g, cx + hd * (g - t / 2), edgeX); vline(cx + hd * g, cy + vd * (g - t / 2), edgeY);
+    return true;
+  }
+  const block = BLOCKS[ch];
+  if (block) {
+    const [top, bottom, alpha] = block;
+    ctx.globalAlpha = alpha;
+    rect(x, y + h * top, x + w, y + h * bottom);
+    ctx.globalAlpha = 1;
+    return true;
+  }
+  return false;
+}
+
 function draw() {
   const { w, h, dpr } = cell;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -47,12 +103,12 @@ function draw() {
       const atCursor = curCol !== HIDDEN && r === curRow && c === curCol;
       if (inverse || atCursor) {
         ctx.fillStyle = inverse ? FG : CURSOR;
-        ctx.fillRect(x, y, w, h);
+        rect(x, y, x + w, y + h);
       }
       const ch = glyphs[byte & 0x7F];
       if (ch !== " ") {
         ctx.fillStyle = inverse ? BG : FG;
-        ctx.fillText(ch, x, y + h / 2 + 1, w);
+        if (!drawGraphic(ch, x, y, w, h)) ctx.fillText(ch, x, y + h / 2 + 1, w);
       }
     }
   }
