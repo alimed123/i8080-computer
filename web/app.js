@@ -338,6 +338,14 @@ $("typer").addEventListener("submit", (e) => {
   input.value = "";
 });
 
+// The program buttons type a command at the prompt, as if typed on the keyboard.
+$("programs").addEventListener("click", (e) => {
+  const button = e.target.closest("button[data-run]");
+  if (!button || !ready) return;
+  worker.postMessage({ type: "type", text: button.dataset.run + "\n" });
+  canvas.focus();
+});
+
 // --- Controls -----------------------------------------------------------------------
 
 $("speed").addEventListener("change", (e) => worker.postMessage({ type: "speed", speed: Number(e.target.value) }));

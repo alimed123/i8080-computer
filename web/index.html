@@ -43,6 +43,16 @@
       </div>
       <p class="hint">Click the screen, then type. Try <kbd>DIR</kbd>, <kbd>HI</kbd>, <kbd>FILES</kbd> (use the mouse!),
         <kbd>EDIT NOTES.TXT</kbd> (<kbd>Ctrl</kbd>+<kbd>S</kbd> saves, <kbd>Esc</kbd> leaves) or <kbd>CLOCK</kbd>.</p>
+      <div class="programs" id="programs" aria-label="Run a program">
+        <span class="small">Run:</span>
+        <button type="button" data-run="LIFE" title="Conway's Game of Life on the whole screen (os8080/files/LIFE.ASM). R: a new soup, any other key quits">LIFE</button>
+        <button type="button" data-run="PRIMES 2000" title="The sieve of Eratosthenes, up to 2000 (os8080/files/PRIMES.ASM)">PRIMES 2000</button>
+        <button type="button" data-run="FILES" title="The icon file manager">FILES</button>
+        <button type="button" data-run="CLOCK" title="A clock, kept by the timer interrupt">CLOCK</button>
+        <button type="button" data-run="HI" title="A tiny program loaded from the disk">HI</button>
+        <button type="button" data-run="DIR" title="List the files on the disk">DIR</button>
+        <button type="button" data-run="HELP" title="The shell's commands">HELP</button>
+      </div>
       <form id="typer" class="typer" autocomplete="off">
         <input id="typer-input" placeholder="Or type a command here and press Enter (handy on phones)" aria-label="Type a command">
         <button type="submit">Send</button>
