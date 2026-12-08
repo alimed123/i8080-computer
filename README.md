@@ -8,7 +8,8 @@
 [![Pages](https://github.com/alimed123/i8080-computer/actions/workflows/pages.yml/badge.svg)](https://github.com/alimed123/i8080-computer/actions/workflows/pages.yml)
 
 **▶ [Try it in your browser](https://alimed123.github.io/i8080-computer/)**: boot the OS, type `DIR`, `HI`
-or `FILES`, and edit a file, all on the real emulator running in your browser. There is nothing to install.
+or `FILES`, edit a file, watch `LIFE` run, and pause the CPU to step through the OS in the
+[debugger](#the-debugger), all on the real emulator running in your browser. There is nothing to install.
 
 A complete tiny computer, built bottom-up in Python and 8080 assembly:
 
@@ -21,8 +22,8 @@ A complete tiny computer, built bottom-up in Python and 8080 assembly:
   80×25 text screen, mouse, file manager, program loader and a full-screen text editor,
 - a **tkinter GUI** to watch it all run: registers, memory, control signals, and the screen,
 - a **[browser demo](https://alimed123.github.io/i8080-computer/)** that runs the same Python code
-  under Pyodide,
-- and **3,300+ tests**, including the historic 8080 diagnostics (TST8080, 8080PRE, CPUTEST).
+  under Pyodide, with a **debugger**: registers and flags, disassembly, memory, breakpoints, step and step over,
+- and **3,400+ tests**, including the historic 8080 diagnostics (TST8080, 8080PRE, CPUTEST).
 
 It started as the *reference model* for a later VHDL/FPGA build of the same machine, so the
 Python is deliberately written like hardware: combinational parts are pure functions, state
@@ -103,6 +104,9 @@ flowchart TB
 - Microcode is compiled once into flat per-T-state closures, so it runs at roughly
   **2 million T-states per second** (about a real 2 MHz 8080) in plain Python.
 - `explain()` / `cpu8080.demo` can narrate what every T-state does.
+- `cpu8080.disasm`: listings with labels and jump targets, and the code *around* an address
+  (it works out where the instructions before PC start).
+- `Computer.run()` can stop at breakpoints or after N instructions, for debuggers.
 
 **System**
 - 64 KB address space: 8 KB ROM, RAM, 80×25 text video memory with inverse video and a
@@ -118,7 +122,17 @@ flowchart TB
 - `FILES` icon view you can drive with the mouse or arrow keys.
 - `EDIT.COM`: a full-screen gap-buffer text editor (insert, delete, navigate, click to place the
   cursor, Ctrl+S save, unsaved-changes prompt) written in 8080 assembly.
-- Small demo programs on the starter disk: `HI`, `ECHO`, `CLOCK` (interrupt-driven).
+- Demo programs on the starter disk: `HI`, `ECHO`, `CLOCK` (interrupt-driven), `PRIMES n`
+  (a sieve of Eratosthenes up to 30000) and `LIFE` (Conway's Game of Life on the whole screen,
+  with each grid row a 256-byte page so the neighbours are `INR`/`DCR H` and `L` away).
+
+**Browser demo** (`web/`, `web8080/`)
+- The real Python emulator in a Web Worker, drawn on a canvas with the OS's character set; box-drawing
+  and block characters are drawn as pixel-snapped rectangles, so frames join up without gaps.
+- A **debugger** driven by the Python CPU: live registers and flags, the stack, disassembly around PC
+  with the ROM's labels, a scrollable 64 KB hex view, breakpoints by address or label, Run/Pause, Step,
+  Step over and Reset (see [The debugger](#the-debugger)).
+- One-click buttons to run `LIFE`, `PRIMES`, `FILES` and friends; works on narrow screens too.
 
 **Tooling**
 - `asm8080`: labels, `ORG EQU SET DB DW DS INCLUDE END`, expressions with
@@ -229,7 +243,7 @@ instruction. To regenerate the screenshots: `pip install -e ".[docs]" && python 
 
 Programs are `.COM` files loaded at `2100H` that `RET` to the shell. They call the OS through the
 fixed system-call table (`PUTS` is at `0043H`, `GETCHAR` at `004CH`, …). The shipped
-`os8080/files/HI.ASM` is the smallest example:
+`os8080/files/HI.ASM` is the smallest example (`PRIMES.ASM` and `LIFE.ASM` are bigger ones):
 
 ```asm
 SYS_PUTS EQU    0043H           ; print the text at HL, up to a 0 byte
@@ -249,7 +263,7 @@ Assemble it, put it on a disk with `fs8080 … put`, boot the OS, and type its n
 **Live:** <https://alimed123.github.io/i8080-computer/>
 
 <p align="center">
-  <img src="docs/images/web-demo.png" alt="The browser demo: the 8080 OS after DIR and SUM 100, with the CPU register panel" width="760">
+  <img src="docs/images/web-demo.png" alt="The browser demo: LIFE, the Game of Life in 8080 assembly, running on the emulated screen" width="760">
 </p>
 
 The web demo does not port the emulator to JavaScript. It runs **the same Python packages**
@@ -265,11 +279,16 @@ The web demo does not port the emulator to JavaScript. It runs **the same Python
   memory, the cursor and the mouse pointer, so the page never freezes. Time the CPU spends in `HLT`
   waiting for an interrupt passes at once, just as on the PC.
 - **Draw and input:** the page (`web/app.js`) draws the 80×25 screen on a `<canvas>` with the
-  OS's own character set, including inverse video and the hardware mouse pointer. Keys, including
-  arrows, Ctrl+S and Esc, and the mouse go to the emulated keyboard and mouse ports.
-- **Tests:** `tests/test_web8080.py` checks the glue under pytest. `web/e2e.py` serves the built
-  site and drives it in headless Chromium. It waits for the prompt, then runs `DIR` and `SUM`,
-  saves a file in `EDIT`, and clicks an icon in `FILES`. The deploy only goes out if that passes.
+  OS's own character set, including inverse video and the hardware mouse pointer. Lines, corners and
+  blocks (`─ │ ┌ ═ ║ ╔ █ ▀ ▄ ░`…) are drawn as rectangles snapped to device pixels rather than font
+  glyphs, the way a text-mode font ROM fills the whole cell, so the OS's frames have no gaps.
+  Keys, including arrows, Ctrl+S and Esc, and the mouse go to the emulated keyboard and mouse ports.
+- **Tests:** `tests/test_web8080.py` and `tests/test_debugger.py` check the glue under pytest.
+  `web/e2e.py` serves the built site and drives it in headless Chromium. It waits for the prompt,
+  then runs `DIR` and `SUM`, saves a file in `EDIT`, clicks an icon in `FILES`, checks the canvas
+  pixels where box-drawing lines cross from one row to the next, drives the debugger (pause, step,
+  a breakpoint at `PUTCHAR`, step over a `CALL`, the memory view) and runs `PRIMES` and `LIFE`.
+  The deploy only goes out if that passes.
 
 ```bash
 pip install -e ".[dev,web]" && python -m playwright install chromium
@@ -280,20 +299,50 @@ python web/e2e.py _site                        # the browser test
 The first visit downloads about 12–13 MB (Pyodide and the Python standard library, from the
 jsDelivr CDN), and later visits are cached. It needs a current browser with WebAssembly and
 module workers, such as recent Chrome, Edge, Firefox or Safari (CI tests it in headless Chromium).
-On phones, use the command box under the screen to type.
+On phones, use the command box or the Run buttons under the screen.
+
+### The debugger
+
+<p align="center">
+  <img src="docs/images/web-debugger.png" alt="The debugger panel, paused just after a breakpoint at PUTCHAR while PRIMES prints: registers, flags, stack, disassembly with the OS's labels, and the hex view of video memory" width="760">
+</p>
+
+Under the screen (it folds away) is a debugger for the running machine. It is not a JavaScript
+model of the CPU: the page sends commands to the worker, and the worker asks
+[`web8080.WebMachine`](web8080/machine.py), i.e. the same Python CPU, to step, run or stop, and to
+describe itself with `WebMachine.debug()`.
+
+| | |
+|---|---|
+| **Registers** | `A B C D E H L SP PC`, highlighted when they change; the flags `S Z AC P CY` as lit badges; the top six words of the stack. |
+| **Code** | the instructions around PC, from [`cpu8080.disasm`](cpu8080/disasm.py), with the OS ROM's labels (`CALL PUTCHAR`, not `CALL 1418H`; `web/build.py` writes them to `labels.json`). Click a line to set or clear a breakpoint. |
+| **Memory** | all 64 KB, 16 bytes a row with ASCII, scrolled like a page (only the rows in sight are drawn and fetched). PC, SP and breakpoints are marked. Jump to PC, SP, HL, the screen (`E000H`), the program area (`2100H`) or any address or label. |
+| **Run / Pause** (<kbd>F8</kbd>) | pauses the CPU between two instructions; the top toolbar's Pause is the same button. |
+| **Step** (<kbd>F11</kbd>) | runs one instruction. In `HLT` it waits for the next interrupt and stops at the first instruction of its handler. |
+| **Step over** (<kbd>F10</kbd>) | on a `CALL`, `Ccc` or `RST`, runs until it returns: PC back at the next instruction *and* SP at the same depth, so recursive calls work. Anything else is a plain step. |
+| **Breakpoints** | type an address (`0043`, `43H`, `0x43`) or a label (`PUTS`) and press Add, or click a code line; remove them from their chips. The CPU stops *before* the instruction at a breakpoint runs. |
+| **Reset** | the reset button: PC goes back to `0000H`, memory and disk are kept. |
+
+Try it: add a breakpoint at `PUTCHAR`, press a key on the screen, and the CPU stops in the
+OS's character output routine; step through it, or step over `CALL SCRPUT`. Or break at `2100H`
+and type `PRIMES` to stop at the first instruction of a program loaded from the disk.
+
+Under the hood, `Computer.run()` takes a set of breakpoint addresses and checks PC only at the end
+of an instruction (and only when there are breakpoints), so the normal run loop stays as fast as before.
 
 ## Project layout
 
 ```
 cpu8080/      the machine: alu, regfile, signals, microcode, control, datapath, cpu, bus,
-              interrupts, screen/mouse, disk, keys, computer (the whole system), cpm, explain, demo
+              interrupts, screen/mouse, disk, keys, computer (the whole system), cpm, explain, demo,
+              opcodes and disasm (the disassembler)
 asm8080/      the assembler (assembler.py, expressions.py) and its command line
 fs8080/       8080FS file system (Python implementation), starter disk, disk-image tool
 gui8080/      tkinter front end: app, screen window, and session (the testable window logic)
 os8080/       the OS in 8080 assembly: boot.asm includes shell, filecmds, fm, filecalls, fs, disk,
               screen, mouse, console, interrupts, … ; files/ holds the starter-disk programs
 examples/     hello.asm — a small program to experiment with
-web8080/      glue for the browser demo (runs under Pyodide; tested with pytest)
+web8080/      glue for the browser demo and its debugger (runs under Pyodide; tested with pytest)
 web/          the browser demo: page, worker, build script (build.py) and browser test (e2e.py)
 tools/        render_screen.py — headless screen-to-PNG/GIF renderer
 docs/         design.md (the full design document) and images/
@@ -303,7 +352,7 @@ tests/        pytest suite; tests/roms/ holds third-party 8080 diagnostics (see 
 ## Testing
 
 ```bash
-python -m pytest                                  # ~3,300 tests, about half a minute
+python -m pytest                                  # ~3,400 tests, about half a minute
 CPU8080_SLOW_TESTS=1 python -m pytest tests/test_diagnostics.py   # + CPUTEST (minutes)
 ```
 
@@ -316,7 +365,10 @@ The suite goes from the bottom of the stack to the top:
 - **Assembler:** round-trips every instruction through the disassembler, and reassembles the 1980
   `TST8080.ASM` into exactly the official `TST8080.COM`.
 - **OS:** boots the real ROM and drives it by typing at the shell, clicking `FILES`, running
-  `EDIT.COM`, and checking what is saved on the disk.
+  `EDIT.COM`, and checking what is saved on the disk. `PRIMES` is checked against Python, and `LIFE`
+  against Conway's rules, generation by generation, read off video memory.
+- **Debugger:** breakpoints, step, step over (including recursion), the disassembler's view of the
+  code before PC, labels, and the memory window.
 - **File system:** the 8080's assembly implementation and the Python implementation perform the same
   random saves and deletes and must leave **byte-identical disks after every step**.
 - **GUI:** the window logic is plain Python (`gui8080/session.py`); the tkinter layer has a smoke test
@@ -354,7 +406,8 @@ These ROMs belong to their original authors; see [Credits and licenses](#credits
 - [ ] Extend the CPU to a **Z80** (a superset of the 8080).
 - [ ] More OS: a CP/M-style BDOS layer, more utilities, a proper assembler/linker in the OS itself.
 - [x] Microcoded CPU, 256 opcodes, interrupts, assembler, disk and file system, shell, loader,
-  screen and mouse, file manager, text editor, GUI, official diagnostics (8080PRE, TST8080, CPUTEST).
+  screen and mouse, file manager, text editor, GUI, official diagnostics (8080PRE, TST8080, CPUTEST),
+  browser demo with a debugger.
 
 ## Credits and licenses
 
