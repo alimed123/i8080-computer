@@ -103,7 +103,8 @@ class WebMachine:
             self.disk.data[:] = self.disk_image
         self.computer = Computer(self.rom, disk=self.disk)
         self.instructions = 0
-        self.hit: int | None = None   # the breakpoint the last run() stopped at
+        self.hit: int | None = None   # the breakpoint the last run() stopped at...
+        self.hit_kind = ""            # ...and why: "breakpoint", or "step over" (back from the call)
         self._over: tuple[int, int] | None = None  # step over: (return address, SP)
 
     def reset(self) -> None:
@@ -153,9 +154,11 @@ class WebMachine:
         """Is PC at a breakpoint, or back from the call being stepped over? Sets hit."""
         regs = self.computer.cpu.datapath.regs
         pc = regs.read16("PC")
-        if self._over and pc == self._over[0] and regs.read16("SP") >= self._over[1]:
-            self._over = None
-        elif pc not in self.breakpoints:
+        if pc in self.breakpoints:
+            self.hit_kind = "breakpoint"
+        elif self._over and pc == self._over[0] and regs.read16("SP") >= self._over[1]:
+            self.hit_kind = "step over"
+        else:
             return False
         self._over = None
         self.hit = pc

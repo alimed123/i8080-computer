@@ -85,6 +85,7 @@ def test_step_over_runs_the_call_to_its_end(program):
     m.run(100_000, max_seconds=5)
     state = m.state()
     assert state["PC"] == program.symbols["LOOP"] + 3 and m.hit == state["PC"]
+    assert m.hit_kind == "step over"
     assert state["A"] == 1 and state["SP"] == 0x4000
     assert m.step_over() is False  # DCR B is not a call: a plain step
     assert m.state()["B"] == 2
@@ -119,7 +120,7 @@ def test_breakpoints_toggle_and_stop_run(program):
     one = program.symbols["ONE"]
     assert m.toggle_breakpoint(one) is True
     m.run(100_000, max_seconds=5)
-    assert m.hit == one and m.state()["PC"] == one
+    assert m.hit == one and m.state()["PC"] == one and m.hit_kind == "breakpoint"
     m.run(100_000, max_seconds=5)
     assert m.hit == one and m.state()["A"] == 2
     assert m.toggle_breakpoint(one) is False

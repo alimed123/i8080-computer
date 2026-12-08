@@ -171,7 +171,7 @@ function showDebugStatus() {
   pill.classList.toggle("hit", paused && pauseReason === "breakpoint");
   let text = "running";
   if (s && s.stopped) text = "stopped (HLT)";
-  else if (paused && pauseReason === "breakpoint" && s) text = `breakpoint · ${hex(s.PC, 4)}H${s.label ? " " + s.label : ""}`;
+  else if (paused && s) text = `${pauseReason === "breakpoint" ? "breakpoint" : "paused"} · ${hex(s.PC, 4)}H${s.label ? " " + s.label : ""}`;
   else if (paused) text = "paused";
   else if (pauseReason === "step over") text = "stepping over…";
   pill.textContent = text;

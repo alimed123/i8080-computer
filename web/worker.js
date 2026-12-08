@@ -92,7 +92,7 @@ function loop() {
       rate.cycles += machine.run(budget, SLICE_SECONDS);
       const hit = machine.hit;
       if (hit !== undefined && hit !== null) {
-        setPaused(true, "breakpoint");
+        setPaused(true, machine.hit_kind);  // "breakpoint", or "step over" when back from the call
         sendFrame(true);
         sendDebug();
       }
