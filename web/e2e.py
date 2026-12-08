@@ -7,7 +7,9 @@
 
 It waits for Pyodide and the OS to boot to the shell prompt, types DIR and SUM and checks
 the answers, writes and saves a file in EDIT (Ctrl+S), opens FILES and clicks an icon
-with the mouse, and saves screenshots.
+with the mouse, checks that the icons' frames are drawn without gaps, drives the debugger
+(pause, step, a breakpoint by label, step over, the memory view), runs PRIMES and LIFE
+from their buttons, and saves screenshots.
 """
 
 import argparse
@@ -56,6 +58,122 @@ def wait_for_prompt(page, timeout: float = 30) -> None:
             return
         time.sleep(0.2)
     raise AssertionError(f"no prompt:\n{screen(page)}")
+
+
+def debug(page) -> dict:
+    """The debugger's last view of the CPU (from the Python side, via the worker)."""
+    return page.evaluate("window.i8080.debug")
+
+
+def wait_until(page, condition: str, timeout: float = 30) -> None:
+    page.wait_for_function(condition, timeout=timeout * 1000)
+
+
+# Single-line characters with an arm going down, and with one going up.
+DOWN_ARMS, UP_ARMS = "┌┐│├┤┬┼", "└┘│├┤┴┼"
+
+
+def check_frames(page) -> None:
+    """Box-drawing characters must join up: where a line goes down out of one row into the
+    next, the canvas pixels right at the boundary between the rows must be lit."""
+    rows = screen(page).split("\n")
+    pairs = [(r, c) for r in range(len(rows) - 1) for c, ch in enumerate(rows[r])
+             if ch in DOWN_ARMS and c < len(rows[r + 1]) and rows[r + 1][c] in UP_ARMS]
+    assert pairs, "no vertical lines on the screen to check"
+    gaps = page.evaluate("""(pairs) => {
+      const canvas = document.getElementById("screen"), ctx = canvas.getContext("2d");
+      const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 3));  // as app.js draws
+      const h = canvas.height / 25, cellW = Math.round(canvas.width / 80 / dpr);
+      return pairs.filter(([r, c]) => {
+        const x = Math.round((c * cellW + Math.floor(cellW / 2)) * dpr);
+        const y = Math.round((r + 1) * h);
+        return [y - 1, y].some((yy) => ctx.getImageData(x, yy, 1, 1).data[1] < 120);  // dark: a gap
+      });
+    }""", pairs)
+    assert not gaps, f"gaps in the lines at (row, column) {gaps} of {len(pairs)}"
+    print(f"box drawing joins up ({len(pairs)} line crossings between rows checked)")
+
+
+def check_debugger(page, shots: Path) -> None:
+    """Pause, step, breakpoints, step over and the memory view, on the real CPU."""
+    page.click("#dbg-run")  # pause
+    wait_until(page, "window.i8080.paused === true && document.body.dataset.paused === '1'")
+    time.sleep(0.3)
+    before = debug(page)
+    assert set("A B C D E H L SP PC".split()) <= set(before), before.keys()
+    assert set(before["flags"]) == {"S", "Z", "AC", "P", "CY"}, before["flags"]
+    page.click("#dbg-step")
+    wait_until(page, f"window.i8080.debug.PC !== {before['PC']} || window.i8080.debug.instructions > {before['instructions']}")
+    after = debug(page)
+    assert after["PC"] != before["PC"], (before["PC"], after["PC"])
+    assert after["instructions"] == before["instructions"] + 1, (before["instructions"], after["instructions"])
+    assert page.locator("#code li.pc").count() == 1
+    assert int(page.locator("#code li.pc").get_attribute("data-address")) == after["PC"]
+    print(f"step: PC {before['PC']:04X}H -> {after['PC']:04X}H ({after['next']})")
+
+    # A breakpoint by label: PUTCHAR runs as soon as the shell echoes a key.
+    page.fill("#bp-input", "PUTCHAR")
+    page.press("#bp-input", "Enter")
+    wait_until(page, "window.i8080.debug.breakpoints.length === 1")
+    putchar = debug(page)["breakpoints"][0]
+    assert "PUTCHAR" in page.inner_text("#bp-list")
+    page.locator("#screen").click()
+    page.keyboard.type("X")
+    page.click("#dbg-run")  # run
+    wait_until(page, f"window.i8080.paused === true && window.i8080.debug.PC === {putchar}")
+    assert debug(page)["hit"] == putchar
+    assert "breakpoint" in page.inner_text("#dbg-status").lower()
+    assert page.locator("#code li.pc.bp").count() == 1
+    print(f"breakpoint at PUTCHAR ({putchar:04X}H) stops the CPU")
+
+    # Step until a CALL, then step over it: PC lands just after the call.
+    for _ in range(40):
+        view = debug(page)
+        if view["next"].startswith("CALL"):
+            break
+        page.click("#dbg-step")
+        wait_until(page, f"window.i8080.debug.instructions > {view['instructions']}")
+    view = debug(page)
+    assert view["next"].startswith("CALL"), view["next"]
+    size = next(line["size"] for line in view["code"] if line["address"] == view["PC"])
+    page.click("#dbg-over")
+    wait_until(page, f"window.i8080.paused === true && window.i8080.debug.PC === {view['PC'] + size}")
+    assert debug(page)["SP"] == view["SP"]
+    print(f"step over {view['next']} works")
+
+    # The memory view: jump to the program area and see the bytes there.
+    page.fill("#mem-input", "2100")
+    page.press("#mem-input", "Enter")
+    wait_until(page, "[...document.querySelectorAll('#mem-rows .mem-row .a')].some((e) => e.textContent === '2100')")
+    page.click("button[data-goto='PC']")
+    wait_until(page, "document.querySelectorAll('#mem .b.pc').length > 0")
+    print("memory view: go to an address, and PC is marked")
+    page.locator("#debugger").screenshot(path=str(shots / "web-debugger.png"))
+    page.screenshot(path=str(shots / "web-debugger-page.png"))
+
+    page.click("#bp-list .chip button")  # remove the breakpoint
+    wait_until(page, "window.i8080.debug.breakpoints.length === 0")
+    page.keyboard.press("F8")  # run again
+    wait_until(page, "window.i8080.paused === false")
+    page.locator("#screen").click()
+    page.keyboard.press("Backspace")  # (the X typed above)
+    wait_for_prompt(page)
+    print("debugger works")
+
+
+def check_programs(page, shots: Path) -> None:
+    """PRIMES and LIFE, from the starter disk, started with their buttons."""
+    page.click("button[data-run='PRIMES 2000']")
+    wait_for_text(page, "303 primes up to 2000.", timeout=60)
+    print("PRIMES works")
+    page.screenshot(path=str(shots / "web-primes.png"))
+    page.click("button[data-run='LIFE']")
+    wait_for_text(page, "generation 3", timeout=90)
+    print("LIFE works")
+    page.screenshot(path=str(shots / "web-life.png"))
+    page.locator("#screen").click()
+    page.keyboard.type("q")
+    wait_for_prompt(page)
 
 
 def check(url: str, shots: Path) -> None:
@@ -107,7 +225,9 @@ def check(url: str, shots: Path) -> None:
         page.keyboard.type("FILES")
         page.keyboard.press("Enter")
         wait_for_text(page, "Click a file")
+        time.sleep(0.3)
         page.screenshot(path=str(shots / "web-files.png"))
+        check_frames(page)
         # Double-check the mouse: click the HI.COM icon's name, which runs HI.
         box = canvas.bounding_box()
         rows = screen(page).split("\n")
@@ -123,8 +243,15 @@ def check(url: str, shots: Path) -> None:
         wait_for_text(page, "Hi! I was loaded from the disk.")
         print("mouse click in FILES works")
         page.screenshot(path=str(shots / "web-mouse.png"))
+        page.keyboard.press("x")  # back to the icons...
+        wait_for_text(page, "Click a file")
+        page.keyboard.press("Escape")  # ...and to the shell
+        wait_for_prompt(page)
         hz = page.evaluate("document.getElementById('meter').textContent")
         print("meter:", hz)
+
+        check_debugger(page, shots)
+        check_programs(page, shots)
         browser.close()
     real = [e for e in errors if "favicon" not in e]
     assert not real, real
