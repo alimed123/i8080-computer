@@ -177,6 +177,7 @@ def check_debugger(page, shots: Path) -> None:
     page.click("button[data-goto='PC']")
     wait_until(page, "document.querySelectorAll('#mem .b.pc').length > 0")
     print("memory view: go to an address, and PC is marked")
+    check_editing(page)
     page.locator("#debugger").screenshot(path=str(shots / "web-debugger.png"))
     page.screenshot(path=str(shots / "web-debugger-page.png"))
 
@@ -188,6 +189,66 @@ def check_debugger(page, shots: Path) -> None:
     page.keyboard.press("Backspace")  # (the X typed above)
     wait_for_prompt(page)
     print("debugger works")
+
+
+def wait_message(page, text: str) -> None:
+    wait_until(page, f"!document.getElementById('dbg-msg').hidden && document.getElementById('dbg-msg').textContent.includes({text!r})")
+
+
+def check_editing(page) -> None:
+    """Edit a register, a flag and a memory byte; a bad value is refused with a message."""
+    page.click("#dbg-run") if not page.evaluate("window.i8080.paused") else None
+    wait_until(page, "window.i8080.paused === true")
+    # A register: click it, type a value, Enter.
+    page.locator(".reg[data-reg='B']").click()
+    page.keyboard.type("5a")
+    page.keyboard.press("Enter")
+    wait_until(page, "window.i8080.debug.B === 0x5A")
+    assert page.locator(".reg[data-reg='B'] .v").inner_text() == "5A"
+    # Too many digits: refused, with a message, and nothing changes.
+    page.locator(".reg[data-reg='C']").click()
+    c = debug(page)["C"]
+    page.keyboard.type("123")
+    page.keyboard.press("Enter")
+    wait_message(page, "more than 2 hex digits")
+    assert debug(page)["C"] == c
+    page.keyboard.press("Escape")
+    # A 16-bit register, and a flag.
+    page.locator(".reg[data-reg='SP']").click()
+    page.keyboard.type("12345")
+    page.keyboard.press("Enter")
+    wait_message(page, "more than 4 hex digits")
+    page.keyboard.press("Escape")
+    z = debug(page)["flags"]["Z"]
+    page.click("button[data-flag='Z']")
+    wait_until(page, f"window.i8080.debug.flags.Z === {1 - z}")
+    page.click("button[data-flag='Z']")
+    wait_until(page, f"window.i8080.debug.flags.Z === {z}")
+    # Memory: poke two bytes in a row at 3000H (RAM), the second by the editor moving on.
+    page.fill("#mem-input", "3000")
+    page.press("#mem-input", "Enter")
+    page.wait_for_selector("#mem .b[data-address='12288']")
+    page.locator("#mem .b[data-address='12288']").click()
+    page.keyboard.type("de")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#mem input.mem-input-cell[data-address='12289']")
+    page.keyboard.type("AD")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#mem input.mem-input-cell[data-address='12290']")  # on to the next byte
+    page.keyboard.press("Escape")
+    wait_until(page, "[...document.querySelectorAll('#mem .b')].filter((e) => e.dataset.address === '12288' || e.dataset.address === '12289').map((e) => e.textContent).join() === 'DE,AD'")
+    # The ROM refuses.
+    page.fill("#mem-input", "0010")
+    page.press("#mem-input", "Enter")
+    page.wait_for_selector("#mem .b[data-address='16']")
+    page.locator("#mem .b[data-address='16']").click()
+    page.keyboard.type("ff")
+    page.keyboard.press("Enter")
+    wait_message(page, "ROM")
+    page.keyboard.press("Escape")
+    # (Poking the registers of a running OS leaves it in a state it would not reach by itself.)
+    page.click("#dbg-reset")
+    print("editing registers, flags and memory works")
 
 
 def check_programs(page, shots: Path) -> None:

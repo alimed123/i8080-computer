@@ -126,15 +126,24 @@ let lastView = null, paused = false, pauseReason = "";
 const STOP_TEXT = { breakpoint: "breakpoint", "step over": "stepped over", "step out": "stepped out", "run to cursor": "run to cursor" };
 const WORKING_TEXT = { "step over": "stepping over…", "step out": "stepping out…", "run to cursor": "running to cursor…" };
 
-function showState(s) {
-  lastView = s;
+let regEdit = null;       // the register being edited (its editor is open: do not redraw it)
+let memEdit = null;       // the address of the memory byte being edited
+let editNext = null;      // after a byte is written, edit this one
+
+function showRegisters(s) {
   $("dbg-regs").innerHTML = REGS.map(([name, digits]) => {
     const changed = prevState[name] !== undefined && prevState[name] !== s[name];
-    return `<span class="reg"><span class="n">${name}</span><span class="v${changed ? " changed" : ""}">${hex(s[name], digits)}</span></span>`;
+    return `<span class="reg editable" data-reg="${name}" title="Click to change ${name}"><span class="n">${name}</span>` +
+      `<span class="v${changed ? " changed" : ""}">${hex(s[name], digits)}</span></span>`;
   }).join("") +
-    `<span class="reg flags" title="Flags (F = ${hex(s.F, 2)}H)">` +
-    FLAGS.map((f) => `<span class="flag${s.flags[f] ? " on" : ""}" data-flag="${f}">${f}</span>`).join("") + `</span>` +
+    `<span class="reg flags" title="Flags (F = ${hex(s.F, 2)}H). Click one to flip it.">` +
+    FLAGS.map((f) => `<button type="button" class="flag${s.flags[f] ? " on" : ""}" data-flag="${f}" aria-pressed="${!!s.flags[f]}" title="${f} = ${s.flags[f]}. Click to flip.">${f}</button>`).join("") + `</span>` +
     `<span class="reg stack" title="The top of the stack, from SP up"><span class="n">STACK</span><span class="v">${s.stack.map((w) => hex(w, 4)).join(" ")}</span></span>`;
+}
+
+function showState(s) {
+  lastView = s;
+  if (!regEdit) showRegisters(s);
   prevState = s;
   const where = s.label ? ` (${s.label})` : "";
   $("next").textContent = s.stopped ? "stopped (HLT with interrupts off)"
@@ -144,7 +153,7 @@ function showState(s) {
     `${s.instructions.toLocaleString()} instructions · 8080 time ${s.seconds.toFixed(1)} s · interrupts ${s.INTE ? "on" : "off"}`;
   showCode(s);
   showBreakpoints(s.breakpoints, s.breakpoint_labels);
-  if (s.memory) { memory.start = s.memory_start; memory.bytes = s.memory; drawMemory(); }
+  if (s.memory && !memEdit) { memory.start = s.memory_start; memory.bytes = s.memory; drawMemory(); }
   showDebugStatus();
 }
 
@@ -212,7 +221,7 @@ function drawMemory() {
       if (v === undefined) break;
       const cls = ["b", v === 0 ? "z" : "", s && inRange(a, s.PC, pcLen) ? "pc" : "",
         s && inRange(a, s.SP, 2) ? "sp" : "", bps.has(a) ? "bp" : ""].filter(Boolean).join(" ");
-      cells += `<span class="${cls}">${hex(v, 2)}</span>`;
+      cells += `<span class="${cls}" data-address="${a}">${hex(v, 2)}</span>`;
       const c = v & 0x7F;
       text += c >= 0x20 && c < 0x7F ? esc(String.fromCharCode(c)) : "·";
     }
@@ -221,7 +230,92 @@ function drawMemory() {
   const rowsEl = $("mem-rows");
   rowsEl.innerHTML = html.join("");
   rowsEl.style.transform = `translateY(${Math.floor(memory.start / 16) * memory.rowHeight}px)`;
+  if (editNext !== null) { const next = editNext; editNext = null; startMemEdit(next); }
 }
+
+// --- Editing registers, flags and memory -------------------------------------------------
+// Everything typed goes to the worker, which asks the Python CPU to change itself (and says
+// no, with a message, to anything that is not a hex number of the right size).
+
+let pendingEdit = null;   // { input, done(ok) } while a change is on its way to the worker
+
+function showDebugMessage(text) {
+  const el = $("dbg-msg");
+  el.textContent = text;
+  el.hidden = !text;
+  clearTimeout(showDebugMessage.timer);
+  if (text) showDebugMessage.timer = setTimeout(() => { el.hidden = true; }, 5000);
+}
+
+function sendEdit(message, input, done) {
+  pendingEdit = { input, done };
+  worker.postMessage(message);
+}
+
+function startEdit(container, className, value, maxLength, onCommit, onCancel) {
+  const input = document.createElement("input");
+  input.className = className;
+  input.value = value;
+  input.maxLength = maxLength + 3;   // room for a "0x" or "H"
+  input.size = maxLength + 1;
+  input.spellcheck = false;
+  input.autocomplete = "off";
+  input.setAttribute("aria-label", "New value, in hex. Enter saves, Esc cancels.");
+  container.replaceChildren(input);
+  input.focus(); input.select();
+  let finished = false;
+  const finish = (commit) => {
+    if (finished) return;
+    if (commit) onCommit(input, () => { finished = true; }); else { finished = true; onCancel(); }
+  };
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); finish(true); }
+    else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+    e.stopPropagation();
+  });
+  input.addEventListener("blur", () => setTimeout(() => finish(false), 120));
+  return input;
+}
+
+function pauseForEdit() { if (!paused) setPaused(true); }
+
+$("dbg-regs").addEventListener("click", (e) => {
+  if (!ready) return;
+  const flag = e.target.closest("[data-flag]");
+  if (flag) {
+    pauseForEdit();
+    worker.postMessage({ type: "setFlag", name: flag.dataset.flag, on: !(lastView && lastView.flags[flag.dataset.flag]) });
+    return;
+  }
+  const reg = e.target.closest(".reg[data-reg]");
+  if (!reg || regEdit) return;
+  pauseForEdit();
+  const name = reg.dataset.reg, digits = name.length === 2 ? 4 : 2;
+  regEdit = name;
+  const close = () => { regEdit = null; if (lastView) showRegisters(lastView); };
+  startEdit(reg.querySelector(".v"), "reg-input", hex(lastView[name], digits), digits,
+    (input, lock) => sendEdit({ type: "setRegister", name, value: input.value }, input, (ok) => { if (ok) { lock(); close(); } }),
+    close);
+});
+
+function startMemEdit(address) {
+  const cell = memEl.querySelector(`.b[data-address="${address}"]`);
+  if (!cell) return;
+  memEdit = address;
+  const close = () => { memEdit = null; drawMemory(); };
+  const commit = (input, lock) => sendEdit({ type: "poke", address, value: input.value }, input, (ok) => {
+    if (!ok) return;
+    lock(); memEdit = null;
+    editNext = (address + 1) & 0xFFFF;   // like a hex editor: on to the next byte (Esc stops)
+  });
+  startEdit(cell, "mem-input-cell", cell.textContent.trim(), 2, commit, close).dataset.address = address;
+}
+memEl.addEventListener("click", (e) => {
+  const cell = e.target.closest(".b[data-address]");
+  if (!cell || memEdit !== null || !ready) return;
+  pauseForEdit();
+  startMemEdit(Number(cell.dataset.address));
+});
 
 function scrollMemoryTo(address) {
   memEl.scrollTop = Math.max(0, Math.floor((address & 0xFFFF) / 16) - 2) * memory.rowHeight;
@@ -270,6 +364,14 @@ worker.onmessage = (event) => {
       paused = msg.paused; pauseReason = msg.reason || "";
       setStatus(paused ? (pauseReason === "breakpoint" ? "Stopped at a breakpoint" : "Paused") : "Running");
       showDebugStatus();
+      break;
+    case "edit":
+      if (pendingEdit) {
+        const { input, done } = pendingEdit;
+        pendingEdit = null;
+        if (msg.ok) { showDebugMessage(""); input.classList.remove("bad"); done(true); }
+        else { showDebugMessage(msg.error); input.classList.add("bad"); input.focus(); input.select(); done(false); }
+      } else if (!msg.ok) showDebugMessage(msg.error);
       break;
     case "goto": $("mem-input").value = ""; scrollMemoryTo(msg.address); break;
     case "memory":

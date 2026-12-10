@@ -105,6 +105,20 @@ function loop() {
   setTimeout(loop, paused ? 50 : 4);
 }
 
+// Run a change to the machine (it raises ValueError for a value that is not good) and tell
+// the page how it went; the page then gets the new state.
+function edit(change) {
+  try {
+    const result = change();
+    if (result && result.destroy) result.destroy();
+    postMessage({ type: "edit", ok: true });
+  } catch (error) {
+    const lines = String(error && error.message || error).trim().split("\n");
+    postMessage({ type: "edit", ok: false, error: lines[lines.length - 1].replace(/^\w*Error: /, "") });
+  }
+  sendFrame(true); sendDebug();
+}
+
 self.onmessage = (event) => {
   const msg = event.data;
   if (!machine) return;
@@ -142,6 +156,9 @@ self.onmessage = (event) => {
       sendDebug();
       break;
     }
+    case "setRegister": edit(() => machine.set_register(msg.name, msg.value)); break;
+    case "setFlag": edit(() => machine.set_flag(msg.name, !!msg.on)); break;
+    case "poke": edit(() => machine.write_memory(msg.address, msg.value)); break;
     case "breakpoint": {
       const address = typeof msg.address === "number" ? msg.address : machine.address_of(String(msg.address));
       if (address === undefined || address === null) postMessage({ type: "badAddress", text: msg.address });

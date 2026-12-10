@@ -72,14 +72,15 @@
           </form>
         </div>
         <div id="bp-list" class="chips" aria-label="Breakpoints"></div>
-        <div class="dbg-regs" id="dbg-regs" aria-label="Registers"></div>
+        <div class="dbg-regs" id="dbg-regs" aria-label="Registers (click one to change it)"></div>
+        <p id="dbg-msg" class="dbg-msg" role="alert" hidden></p>
         <div class="dbg-grid">
           <section class="dbg-code">
             <h3>Code <span class="small">click: breakpoint · Alt+click or right-click: run to here</span></h3>
             <ol id="code" class="code" aria-label="Disassembly around PC"></ol>
           </section>
           <section class="dbg-mem">
-            <h3>Memory
+            <h3>Memory <span class="small">click a byte to edit</span>
               <span class="mem-jump">
                 <button type="button" data-goto="PC">PC</button><button type="button" data-goto="SP">SP</button><button type="button" data-goto="HL">HL</button><button type="button" data-goto="E000">Screen</button><button type="button" data-goto="2100">Program</button>
                 <form id="mem-form" class="mem-form" autocomplete="off"><input id="mem-input" placeholder="Go to" aria-label="Go to address" spellcheck="false"></form>
