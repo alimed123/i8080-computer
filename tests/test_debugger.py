@@ -297,3 +297,105 @@ def test_computer_run_stop_when():
     seen = []
     result = computer.run(stop_when=lambda: seen.append(1) or len(seen) == 3)
     assert result.breakpoint and result.instructions == 3
+
+
+# --- Editing registers, flags and memory -------------------------------------------------
+
+from web8080.machine import parse_hex  # noqa: E402
+
+
+@pytest.mark.parametrize(("text", "digits", "value"), [
+    ("1F", 2, 0x1F), ("1fh", 2, 0x1F), ("0x1F", 2, 0x1F), ("$1f", 2, 0x1F), (" 0 ", 2, 0),
+    ("000FF", 2, 0xFF), ("FFFF", 4, 0xFFFF), ("0100", 4, 0x100), (0x42, 2, 0x42),
+])
+def test_parse_hex(text, digits, value):
+    assert parse_hex(text, digits) == value
+
+
+@pytest.mark.parametrize(("text", "digits"), [
+    ("", 2), ("G1", 2), ("100", 2), ("12345", 4), ("-1", 2), ("1 2", 2), (256, 2), (-1, 2), ("0x", 2),
+])
+def test_parse_hex_rejects(text, digits):
+    with pytest.raises(ValueError):
+        parse_hex(text, digits)
+
+
+def test_set_register_writes_the_real_register():
+    m = web(assemble(NESTED))
+    assert m.set_register("a", "7F") == 0x7F
+    assert m.set_register("H", "20") == 0x20
+    assert m.set_register("SP", "0x3000") == 0x3000
+    state = m.state()
+    assert (state["A"], state["H"], state["SP"]) == (0x7F, 0x20, 0x3000)
+    m.step()  # LXI SP,4000H still runs from the new PC
+    assert m.state()["SP"] == 0x4000
+
+
+def test_set_pc_changes_where_the_cpu_goes():
+    m = web(assemble(NESTED))
+    sym = assemble(NESTED).symbols
+    m.set_register("A", "00")
+    m.set_register("PC", f"{sym['INNER']:04X}")
+    m.step()  # INR A at INNER
+    state = m.state()
+    assert state["A"] == 1 and state["PC"] == sym["INNER"] + 1
+    m.run_to(0x0100)
+    m.set_register("PC", "0000")
+    assert m._to is None  # a pending goal is dropped
+
+
+@pytest.mark.parametrize(("name", "value"), [("A", "100"), ("PC", "10000"), ("Q", "1"), ("SP", "xyz"), ("F", "1")])
+def test_set_register_rejects_bad_input_and_changes_nothing(name, value):
+    m = web(assemble(NESTED))
+    before = m.state()
+    with pytest.raises(ValueError):
+        m.set_register(name, value)
+    assert m.state() == before
+
+
+def test_set_flag_changes_f_and_what_the_cpu_does():
+    m = web(assemble(" ORG 0\n JZ 0010H\n HLT\n ORG 0010H\n HLT\n"))
+    assert m.debug()["flags"]["Z"] == 0
+    m.set_flag("Z", True)
+    view = m.debug()
+    assert view["flags"]["Z"] == 1 and view["F"] & 0x40 and view["F"] & 0x02  # bit 1 always set
+    m.step()
+    assert m.state()["PC"] == 0x0010  # JZ jumped because of the flag we set
+    m.set_flag("CY", True)
+    m.set_flag("Z", False)
+    assert m.debug()["flags"] == {"S": 0, "Z": 0, "AC": 0, "P": 0, "CY": 1}
+    with pytest.raises(ValueError):
+        m.set_flag("X", True)
+
+
+def test_write_memory_pokes_ram_and_refuses_the_rom():
+    m = web(assemble(NESTED))
+    assert m.write_memory("2100", "C3") == 0xC3
+    assert m.memory(0x2100, 1) == b"\xc3"
+    m.write_memory(0xE000, 0x41)
+    assert m.screen_text()[0][0] == "A"
+    with pytest.raises(ValueError, match="ROM"):
+        m.write_memory("0010", "FF")
+    with pytest.raises(ValueError):
+        m.write_memory("2100", "1FF")
+    with pytest.raises(ValueError):
+        m.write_memory("12345", "1")
+    assert m.memory(0x2100, 1) == b"\xc3"
+
+
+def test_poking_code_changes_the_program():
+    m = web(assemble(" ORG 0\n MVI A,01H\n HLT\n"))
+    with pytest.raises(ValueError):
+        m.write_memory("0001", "02")  # the ROM: refused
+    m.set_register("PC", "2000")
+    m.write_memory("2000", "3E")  # MVI A,
+    m.write_memory("2001", "99")
+    m.step()
+    assert m.state()["A"] == 0x99 and m.state()["PC"] == 0x2002
+
+
+def test_editing_finishes_the_instruction_in_progress_first():
+    m = web(assemble(NESTED))
+    m.run(5, max_seconds=5)  # in the middle of LXI SP
+    m.set_register("B", "55")
+    assert m.computer.cpu.control.index == 0 and m.state()["SP"] == 0x4000 and m.state()["B"] == 0x55

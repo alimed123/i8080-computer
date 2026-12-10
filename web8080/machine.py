@@ -43,6 +43,25 @@ STEP_CYCLES = 4_000_000  # a single step gives up after this long in HLT (2 s of
 FLAG_BITS = (("S", 0x80), ("Z", 0x40), ("AC", 0x10), ("P", 0x04), ("CY", 0x01))
 
 
+REGISTERS_8 = ("A", "B", "C", "D", "E", "H", "L")
+REGISTERS_16 = ("SP", "PC")
+
+
+def parse_hex(text: str | int, digits: int) -> int:
+    """A hex number typed in the page: 1F, 1Fh, 0x1F or $1F, at most `digits` digits.
+    Raises ValueError (with a message for the page) if it is not one."""
+    if isinstance(text, int):
+        if not 0 <= text < 16 ** digits:
+            raise ValueError(f"{text} does not fit in {digits} hex digits")
+        return text
+    match = re.fullmatch(r"(?:0x|\$)?([0-9A-Fa-f]+)[Hh]?", text.strip())
+    if not match:
+        raise ValueError(f"{text.strip()!r} is not a hex number")
+    if len(match.group(1).lstrip("0") or "0") > digits:
+        raise ValueError(f"{match.group(1).upper()} is more than {digits} hex digits")
+    return int(match.group(1), 16)
+
+
 def rom_and_labels(path: Path = BOOT_ROM) -> tuple[bytes, dict[int, str]]:
     """The OS ROM, assembled, and the names of its code addresses (for the debugger)."""
     program = assemble_file(path)
@@ -256,6 +275,53 @@ class WebMachine:
         self.hit = None
         self.cancel()
         self._to = address & 0xFFFF
+
+    # --- Editing -------------------------------------------------------------------
+
+    def set_register(self, name: str, value: str | int) -> int:
+        """Change a register (A B C D E H L: 2 hex digits, SP and PC: 4) and return the
+        new value. The CPU first finishes the instruction it is in, and a step over or
+        run to cursor that was going on is forgotten. Raises ValueError if the name or
+        the value is not good, and then changes nothing."""
+        name = name.upper()
+        if name in REGISTERS_8:
+            number = parse_hex(value, 2)
+        elif name in REGISTERS_16:
+            number = parse_hex(value, 4)
+        else:
+            raise ValueError(f"{name} is not a register")
+        self.settle()
+        dp = self.computer.cpu.datapath
+        if name in REGISTERS_8:
+            dp.write8(name, number)
+        else:
+            dp.regs.write16(name, number)
+            if name == "PC":
+                self.cancel()
+        return number
+
+    def set_flag(self, name: str, on: bool) -> int:
+        """Set or clear one of the flags S Z AC P CY; returns the new F."""
+        bits = dict(FLAG_BITS)
+        if name.upper() not in bits:
+            raise ValueError(f"{name} is not a flag")
+        self.settle()
+        dp = self.computer.cpu.datapath
+        dp.f = (dp.f | bits[name.upper()]) if on else (dp.f & ~bits[name.upper()])
+        dp.write8("F", dp.f)  # (keeps the bits that are always 0 or 1 right)
+        return dp.f
+
+    def write_memory(self, address: int | str, value: str | int) -> int:
+        """Poke one byte into RAM (the ROM, 0000H-1FFFH, ignores writes, as on the real
+        board, so that is an error here). Returns the byte as written."""
+        where = parse_hex(address, 4)
+        number = parse_hex(value, 2)
+        bus = self.computer.bus
+        if where < bus.rom_size:
+            raise ValueError(f"{where:04X}H is in the ROM, which cannot be written")
+        self.settle()
+        bus.write_memory(where, number)
+        return number
 
     def toggle_breakpoint(self, address: int) -> bool:
         """Set a breakpoint at address, or clear the one there. True if it is now set."""
