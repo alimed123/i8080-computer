@@ -116,9 +116,9 @@ def test_starter_disk():
     fs = FileSystem(starter_image())
     assert [e.name for e in fs.entries()] == [
         "README.TXT", "CLOCK.ASM", "CLOCK.COM", "ECHO.ASM", "ECHO.COM", "EDIT.ASM", "EDIT.COM",
-        "HI.ASM", "HI.COM", "LIFE.ASM", "LIFE.COM", "PRIMES.ASM", "PRIMES.COM"]
+        "GUESS.ASM", "GUESS.COM", "HI.ASM", "HI.COM", "LIFE.ASM", "LIFE.COM", "PRIMES.ASM", "PRIMES.COM"]
     assert fs.read("README.TXT") == (FILES / "README.TXT").read_bytes()
-    for name in ("CLOCK", "ECHO", "EDIT", "HI", "LIFE", "PRIMES"):
+    for name in ("CLOCK", "ECHO", "EDIT", "GUESS", "HI", "LIFE", "PRIMES"):
         program = assemble((FILES / f"{name}.ASM").read_text())
         assert program.image() == (0x2100, fs.read(f"{name}.COM"))
 

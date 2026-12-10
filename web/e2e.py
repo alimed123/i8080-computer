@@ -272,12 +272,22 @@ def check_program_labels(page) -> None:
 
 
 def check_programs(page, shots: Path) -> None:
-    """PRIMES and LIFE, from the starter disk, started with their buttons."""
+    """PRIMES, GUESS and LIFE, from the starter disk, started with their buttons."""
     page.click("button[data-run='PRIMES 2000']")
     wait_for_text(page, "303 primes up to 2000.", timeout=60)
     print("PRIMES works")
     page.screenshot(path=str(shots / "web-primes.png"))
     check_program_labels(page)
+    page.click("button[data-run='GUESS']")
+    wait_for_text(page, "Your guess (Q quits)?", timeout=30)
+    page.locator("#screen").click()
+    page.keyboard.type("50")
+    page.keyboard.press("Enter")
+    wait_for_text(page, "Too ", timeout=30)
+    page.keyboard.type("q")
+    wait_for_text(page, "The number was ", timeout=30)
+    wait_for_prompt(page)
+    print("GUESS works")
     page.click("button[data-run='LIFE']")
     wait_for_text(page, "generation 3", timeout=90)
     print("LIFE works")

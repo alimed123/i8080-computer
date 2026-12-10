@@ -121,3 +121,91 @@ def test_life_r_starts_a_new_soup_and_other_keys_quit(running_life):
     assert running_life.console.output.endswith(b"> ")
     assert not cells(running_life)  # the screen was cleared, and the prompt is at the top
     assert bytes(running_life.bus.memory[SCREEN_START:SCREEN_START + 2]) == b"> "
+
+
+# --- GUESS -----------------------------------------------------------------------------
+
+
+def secret_address() -> int:
+    from fs8080.starter import starter_symbols
+    return next(a for a, name in starter_symbols()["GUESS.COM"].items() if name == "SECRET")
+
+
+def start_guess(machine, secret: int):
+    """Start GUESS, then replace the number it chose (it is a byte inside the program)."""
+    machine.console.keys.extend(b"GUESS\r")
+    machine.run(max_cycles=2_000_000, until_idle=True)
+    assert machine.console.output.decode("latin-1").endswith("Your guess (Q quits)? ")
+    assert 1 <= machine.bus.memory[secret_address()] <= 100  # it chose one from the clock
+    machine.bus.memory[secret_address()] = secret
+    return machine
+
+
+def guess(machine, keys: str) -> str:
+    before = len(machine.console.output)
+    machine.console.keys.extend(keys.encode("latin-1"))
+    machine.run(max_cycles=2_000_000, until_idle=True)
+    return machine.console.output[before:].decode("latin-1").replace("\r", "")
+
+
+def test_guess_says_too_low_too_high_and_counts_the_guesses(machine):
+    start_guess(machine, 42)
+    assert guess(machine, "50\r") == "50\nToo high.\nYour guess (Q quits)? "
+    assert guess(machine, "30\r") == "30\nToo low.\nYour guess (Q quits)? "
+    assert guess(machine, "41\r").startswith("41\nToo low.")
+    answer = guess(machine, "42\r")
+    assert answer == "42\nYes! You got it in 4 guesses.\n> "
+
+
+def test_guess_wins_with_one_guess_and_returns_to_the_shell(machine):
+    start_guess(machine, 100)
+    assert guess(machine, "100\r").endswith("Yes! You got it in 1 guesses.\n> ")
+    assert type_line(machine, "HI").startswith("Hi")  # the shell is listening again
+
+
+@pytest.mark.parametrize("typed", ["0", "101", "999", "", "255"])
+def test_guess_only_accepts_1_to_100(machine, typed):
+    start_guess(machine, 50)
+    assert guess(machine, typed + "\r").endswith("Please type a number from 1 to 100.\nYour guess (Q quits)? ")
+    assert guess(machine, "50\r").endswith("in 1 guesses.\n> ")  # (that one did not count)
+
+
+def test_guess_backspace_ignores_other_keys_and_limits_the_digits(machine):
+    start_guess(machine, 7)
+    # 1, 2, backspace, 7: "17"; letters are ignored; the 4th digit does not fit
+    assert guess(machine, "12\b7xyz\r") == "12\b \b7\nToo high.\nYour guess (Q quits)? "
+    assert guess(machine, "12345\r").startswith("123\nPlease type")  # 123 echoed; 4 and 5 are not
+    assert guess(machine, "\b\b\b5\r").startswith("5\nToo low.")  # nothing to delete: no echo
+    assert guess(machine, "7\r").endswith("in 3 guesses.\n> ")  # (17 and 5 counted, 123 did not)
+
+
+def test_guess_q_gives_up_and_tells_the_number(machine):
+    start_guess(machine, 73)
+    assert guess(machine, "q") == "\nThe number was 73.\n> "
+    start_guess(machine, 5)
+    assert guess(machine, "q").endswith("The number was 5.\n> ")
+
+
+def test_guess_picks_numbers_from_the_clock(machine):
+    chosen = set()
+    for _ in range(6):
+        machine.console.keys.extend(b"GUESS\r")
+        machine.run(max_cycles=2_000_000, until_idle=True)
+        chosen.add(machine.bus.memory[secret_address()])
+        guess(machine, "q")
+        machine.run(max_cycles=137_000)  # (a little time passes between games)
+    assert len(chosen) > 1
+
+
+def test_guess_can_always_be_won_by_halving_the_range(machine):
+    for secret in (1, 2, 50, 99, 100):
+        start_guess(machine, secret)
+        low, high, tries = 1, 100, 0
+        while True:
+            middle = (low + high) // 2
+            tries += 1
+            answer = guess(machine, f"{middle}\r")
+            if "Yes!" in answer:
+                break
+            low, high = (middle + 1, high) if "low" in answer else (low, middle - 1)
+        assert tries <= 7, (secret, tries)

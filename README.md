@@ -125,7 +125,9 @@ flowchart TB
   cursor, Ctrl+S save, unsaved-changes prompt) written in 8080 assembly.
 - Demo programs on the starter disk: `HI`, `ECHO`, `CLOCK` (interrupt-driven), `PRIMES n`
   (a sieve of Eratosthenes up to 30000) and `LIFE` (Conway's Game of Life on the whole screen,
-  with each grid row a 256-byte page so the neighbours are `INR`/`DCR H` and `L` away).
+  with each grid row a 256-byte page so the neighbours are `INR`/`DCR H` and `L` away), and
+  `GUESS` (a number guessing game with line editing, in about 170 lines; it picks its number from the
+  clock's hundredths of a second).
 
 **Browser demo** (`web/`, `web8080/`)
 - The real Python emulator in a Web Worker, drawn on a canvas with the OS's character set; box-drawing
@@ -383,7 +385,7 @@ The suite goes from the bottom of the stack to the top:
 - **Assembler:** round-trips every instruction through the disassembler, and reassembles the 1980
   `TST8080.ASM` into exactly the official `TST8080.COM`.
 - **OS:** boots the real ROM and drives it by typing at the shell, clicking `FILES`, running
-  `EDIT.COM`, and checking what is saved on the disk. `PRIMES` is checked against Python, and `LIFE`
+  `EDIT.COM`, and checking what is saved on the disk. `PRIMES` is checked against Python, `GUESS` is played (including binary search to win in 7), and `LIFE`
   against Conway's rules, generation by generation, read off video memory.
 - **Debugger:** breakpoints, step, step over and step out (including recursion), run to cursor, edits
   and their validation, the disassembler's view of the code before PC, labels (the ROM's and the

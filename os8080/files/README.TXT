@@ -13,6 +13,7 @@ Try these:
   CLOCK                a clock, kept by the timer interrupt (a key stops it)
   PRIMES 2000          the primes up to 2000: a sieve, in 8080 assembly
   LIFE                 the Game of Life on the whole screen (a key stops it)
+  GUESS                a number guessing game: too low, too high, 7 guesses are enough
   UPTIME               the same time, from the shell
   TYPE HI.ASM          show the source of HI
   LOAD HI.COM 3000     copy a file into memory...
