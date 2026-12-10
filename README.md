@@ -22,7 +22,8 @@ A complete tiny computer, built bottom-up in Python and 8080 assembly:
   80×25 text screen, mouse, file manager, program loader and a full-screen text editor,
 - a **tkinter GUI** to watch it all run: registers, memory, control signals, and the screen,
 - a **[browser demo](https://alimed123.github.io/i8080-computer/)** that runs the same Python code
-  under Pyodide, with a **debugger**: registers and flags, disassembly, memory, breakpoints, step and step over,
+  under Pyodide, with a **debugger**: registers and flags, disassembly, memory, breakpoints, step, step over, step out and run to cursor,
+  editable registers and memory,
 - and **3,400+ tests**, including the historic 8080 diagnostics (TST8080, 8080PRE, CPUTEST).
 
 It started as the *reference model* for a later VHDL/FPGA build of the same machine, so the
@@ -131,7 +132,8 @@ flowchart TB
   and block characters are drawn as pixel-snapped rectangles, so frames join up without gaps.
 - A **debugger** driven by the Python CPU: live registers and flags, the stack, disassembly around PC
   with the ROM's labels, a scrollable 64 KB hex view, breakpoints by address or label, Run/Pause, Step,
-  Step over and Reset (see [The debugger](#the-debugger)).
+  Step over, Step out, run to cursor, click-to-edit registers, flags and memory, and the labels of
+  the program you loaded from the disk (see [The debugger](#the-debugger)).
 - One-click buttons to run `LIFE`, `PRIMES`, `FILES` and friends; works on narrow screens too.
 
 **Tooling**
@@ -287,7 +289,9 @@ The web demo does not port the emulator to JavaScript. It runs **the same Python
   `web/e2e.py` serves the built site and drives it in headless Chromium. It waits for the prompt,
   then runs `DIR` and `SUM`, saves a file in `EDIT`, clicks an icon in `FILES`, checks the canvas
   pixels where box-drawing lines cross from one row to the next, drives the debugger (pause, step,
-  a breakpoint at `PUTCHAR`, step over a `CALL`, the memory view) and runs `PRIMES` and `LIFE`.
+  a breakpoint at `PUTCHAR`, step over a `CALL`, run to a line, the context menu, step out, editing
+  registers, flags and memory, the memory view) and runs `PRIMES` (stopping inside it at its own
+  label `NEXTP`) and `LIFE`.
   The deploy only goes out if that passes.
 
 ```bash
@@ -302,6 +306,10 @@ module workers, such as recent Chrome, Edge, Firefox or Safari (CI tests it in h
 On phones, use the command box or the Run buttons under the screen.
 
 ### The debugger
+
+<p align="center">
+  <img src="docs/images/debugger.gif" alt="A recording of the debugger: pause and step, a breakpoint at PUTCHAR stops the CPU when a key is typed, step over and step out, then LIFE runs and is paused inside its own code, with its labels" width="900">
+</p>
 
 <p align="center">
   <img src="docs/images/web-debugger.png" alt="The debugger panel, paused just after a breakpoint at PUTCHAR while PRIMES prints: registers, flags, stack, disassembly with the OS's labels, and the hex view of video memory" width="760">
@@ -320,8 +328,18 @@ describe itself with `WebMachine.debug()`.
 | **Run / Pause** (<kbd>F8</kbd>) | pauses the CPU between two instructions; the top toolbar's Pause is the same button. |
 | **Step** (<kbd>F11</kbd>) | runs one instruction. In `HLT` it waits for the next interrupt and stops at the first instruction of its handler. |
 | **Step over** (<kbd>F10</kbd>) | on a `CALL`, `Ccc` or `RST`, runs until it returns: PC back at the next instruction *and* SP at the same depth, so recursive calls work. Anything else is a plain step. |
+| **Step out** (<kbd>Shift</kbd>+<kbd>F11</kbd>) | runs until the routine you are in returns: stops after the `RET` that takes SP above where it is now, so calls made on the way are run through, and it works inside recursion. |
+| **Run to cursor** | <kbd>Alt</kbd>-click a code line (or right-click it, then *Run to here*): runs until PC gets there; breakpoints on the way still stop it. The same menu has *Toggle breakpoint* and *Show in memory*. |
+| **Editing** | click a register to type a new value in hex (<kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels), click a flag to flip it, click a byte in the memory view to change it. The value is checked by [`parse_hex`](web8080/machine.py) in Python and goes to the real CPU through the worker; a bad value or a write to the ROM (which ignores writes, as on the real machine) shows a message and nothing changes. |
 | **Breakpoints** | type an address (`0043`, `43H`, `0x43`) or a label (`PUTS`) and press Add, or click a code line; remove them from their chips. The CPU stops *before* the instruction at a breakpoint runs. |
 | **Reset** | the reset button: PC goes back to `0000H`, memory and disk are kept. |
+
+**Programs from the disk have labels too.** `python -m asm8080 PRIMES.ASM -s PRIMES.SYM` writes a
+symbols file (one `ADDRESS NAME` line per label), and `fs8080.starter.starter_symbols()` has the
+labels of every program on the starter disk. `web/build.py` writes them to `programs.json`; when one
+of those programs is in memory at `2100H` (recognised by its first bytes, so it still works while
+its data changes) the debugger shows its labels beside the ROM's, accepts them in breakpoints
+(`NEXTP`) and names the program next to PC. Data addresses are named as well, `LHLD SQUARE`.
 
 Try it: add a breakpoint at `PUTCHAR`, press a key on the screen, and the CPU stops in the
 OS's character output routine; step through it, or step over `CALL SCRPUT`. Or break at `2100H`
@@ -344,7 +362,7 @@ os8080/       the OS in 8080 assembly: boot.asm includes shell, filecmds, fm, fi
 examples/     hello.asm — a small program to experiment with
 web8080/      glue for the browser demo and its debugger (runs under Pyodide; tested with pytest)
 web/          the browser demo: page, worker, build script (build.py) and browser test (e2e.py)
-tools/        render_screen.py — headless screen-to-PNG/GIF renderer
+tools/        render_screen.py (headless screen renderer), record_debugger.py (the debugger GIF)
 docs/         design.md (the full design document) and images/
 tests/        pytest suite; tests/roms/ holds third-party 8080 diagnostics (see below)
 ```
@@ -367,12 +385,15 @@ The suite goes from the bottom of the stack to the top:
 - **OS:** boots the real ROM and drives it by typing at the shell, clicking `FILES`, running
   `EDIT.COM`, and checking what is saved on the disk. `PRIMES` is checked against Python, and `LIFE`
   against Conway's rules, generation by generation, read off video memory.
-- **Debugger:** breakpoints, step, step over (including recursion), the disassembler's view of the
-  code before PC, labels, and the memory window.
+- **Debugger:** breakpoints, step, step over and step out (including recursion), run to cursor, edits
+  and their validation, the disassembler's view of the code before PC, labels (the ROM's and the
+  disk programs'), symbol files, and the memory window.
 - **File system:** the 8080's assembly implementation and the Python implementation perform the same
   random saves and deletes and must leave **byte-identical disks after every step**.
 - **GUI:** the window logic is plain Python (`gui8080/session.py`); the tkinter layer has a smoke test
-  that is skipped when no display is available.
+  that is skipped when no display is available. The screen window and `tools/render_screen.py` draw
+  box-drawing characters as pixel-exact rectangles ([`cpu8080/boxdraw.py`](cpu8080/boxdraw.py)); the tests
+  check at several cell sizes that lines meet exactly between rows.
 
 ### The historic CPU diagnostics
 
