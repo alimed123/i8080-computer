@@ -9,6 +9,8 @@ docs/images/ were made.
     python tools/render_screen.py --out some/dir
 
 Characters 00H-1FH use the graphics set from cpu8080/screen.py. Bit 7 = inverse video.
+The box-drawing and block characters are drawn as pixel-exact rectangles (cpu8080/boxdraw.py),
+as in the GUI and the browser demo, so that frames join up with no gaps between rows.
 """
 
 import argparse
@@ -20,6 +22,7 @@ sys.path.insert(0, str(ROOT))
 
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
+from cpu8080 import boxdraw  # noqa: E402
 from cpu8080.computer import Computer, rom_from_file  # noqa: E402
 from cpu8080.disk import Disk  # noqa: E402
 from cpu8080.screen import COLUMNS, HIDDEN, INVERSE, ROWS, SCREEN_START, glyph  # noqa: E402
@@ -65,12 +68,18 @@ def render(machine: Computer, font: ImageFont.FreeTypeFont) -> Image.Image:
             at_cursor = (screen.cursor_column != HIDDEN
                          and (row, column) == (screen.cursor_row, screen.cursor_column))
             inverse = bool(byte & INVERSE)
-            if inverse or at_cursor:
-                draw.rectangle([x, y, x + cell_w - 1, y + cell_h - 1],
-                               fill=FOREGROUND if inverse else CURSOR)
+            paper = FOREGROUND if inverse else CURSOR if at_cursor else BACKGROUND
+            ink = BACKGROUND if inverse else FOREGROUND
+            if paper != BACKGROUND:
+                draw.rectangle([x, y, x + cell_w - 1, y + cell_h - 1], fill=paper)
             char = glyph(byte)
-            if char != " ":
-                draw.text((x, y), char, font=font, fill=BACKGROUND if inverse else FOREGROUND)
+            if char == " ":
+                continue
+            shapes = boxdraw.shapes(char, cell_w, cell_h)
+            if shapes is None:
+                draw.text((x, y), char, font=font, fill=ink)
+            for x0, y0, x1, y1, opacity in shapes or ():
+                draw.rectangle([x + x0, y + y0, x + x1 - 1, y + y1 - 1], fill=boxdraw.blend(ink, paper, opacity))
     return image
 
 
