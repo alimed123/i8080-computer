@@ -141,6 +141,35 @@ def check_debugger(page, shots: Path) -> None:
     assert debug(page)["SP"] == view["SP"]
     print(f"step over {view['next']} works")
 
+    # Run to cursor: Alt+click a line a few instructions on, and the CPU stops exactly there.
+    # (Here PC is just before a RET, so the line after it is not reached; use the next one.)
+    view = debug(page)
+    target = next(line["address"] for line in view["code"] if line["address"] > view["PC"])
+    page.locator(f"#code li[data-address='{target}']").click(modifiers=["Alt"])
+    wait_until(page, f"window.i8080.paused === true && window.i8080.debug.PC === {target}")
+    assert debug(page)["hit_kind"] == "run to cursor"
+    print(f"run to cursor ({target:04X}H) works")
+    # The right-click menu: Toggle breakpoint (twice) and Show in memory.
+    other = debug(page)["code"][-1]["address"]
+    line = page.locator(f"#code li[data-address='{other}']")
+    for expected in (2, 1):
+        line.click(button="right")
+        assert page.locator("#menu").is_visible()
+        page.locator("#menu li[data-action='breakpoint']").click()
+        wait_until(page, f"window.i8080.debug.breakpoints.length === {expected}")
+    line.click(button="right")
+    page.locator("#menu li[data-action='memory']").click()
+    wait_until(page, f"[...document.querySelectorAll('#mem-rows .mem-row .a')].some((e) => e.textContent === '{other // 16 * 16:04X}')")
+    print("the context menu works")
+
+    # Step out: back to the caller of the routine we are in.
+    before = debug(page)
+    page.click("#dbg-out")
+    wait_until(page, f"window.i8080.paused === true && window.i8080.debug.SP > {before['SP']}")
+    after = debug(page)
+    assert after["hit_kind"] == "step out" and after["PC"] != before["PC"], after["hit_kind"]
+    print(f"step out: {before['PC']:04X}H -> {after['PC']:04X}H, SP {before['SP']:04X}H -> {after['SP']:04X}H")
+
     # The memory view: jump to the program area and see the bytes there.
     page.fill("#mem-input", "2100")
     page.press("#mem-input", "Enter")

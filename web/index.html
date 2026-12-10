@@ -64,6 +64,7 @@
           <button id="dbg-run" type="button" title="Pause or run (F8)">Pause</button>
           <button id="dbg-step" type="button" title="Run one instruction (F11)">Step</button>
           <button id="dbg-over" type="button" title="Step, but run a CALL or RST through to its return (F10)">Step over</button>
+          <button id="dbg-out" type="button" title="Run until this routine returns (Shift+F11)">Step out</button>
           <button id="dbg-reset" type="button" title="The reset button: the CPU restarts at 0000H">Reset</button>
           <form id="bp-form" class="bp-form" autocomplete="off">
             <input id="bp-input" placeholder="Break at 0043H or PUTS" aria-label="Breakpoint address or label" spellcheck="false">
@@ -74,7 +75,7 @@
         <div class="dbg-regs" id="dbg-regs" aria-label="Registers"></div>
         <div class="dbg-grid">
           <section class="dbg-code">
-            <h3>Code <span class="small">click a line to set or clear a breakpoint</span></h3>
+            <h3>Code <span class="small">click: breakpoint · Alt+click or right-click: run to here</span></h3>
             <ol id="code" class="code" aria-label="Disassembly around PC"></ol>
           </section>
           <section class="dbg-mem">
@@ -101,7 +102,7 @@
         <p class="next">Next: <code id="next">—</code></p>
         <p class="meter" id="meter">—</p>
         <p class="small">Registers, flags, code and memory are in the <a href="#debugger">debugger</a> under the screen.
-          Keys: <kbd>F8</kbd> run/pause, <kbd>F10</kbd> step over, <kbd>F11</kbd> step.</p>
+          Keys: <kbd>F8</kbd> run/pause, <kbd>F10</kbd> step over, <kbd>F11</kbd> step, <kbd>Shift</kbd>+<kbd>F11</kbd> step out.</p>
       </section>
       <section class="panel small">
         <h2>What is this?</h2>
@@ -114,6 +115,11 @@
       </section>
     </aside>
   </main>
+  <ul id="menu" class="menu" role="menu" hidden>
+    <li role="menuitem" data-action="run-to">Run to here</li>
+    <li role="menuitem" data-action="breakpoint">Toggle breakpoint</li>
+    <li role="menuitem" data-action="memory">Show in memory</li>
+  </ul>
   <script src="app.js"></script>
 </body>
 </html>

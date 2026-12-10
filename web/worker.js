@@ -113,7 +113,11 @@ self.onmessage = (event) => {
     case "type": machine.type_text(msg.text); break;
     case "mouse": machine.mouse(msg.column, msg.row, msg.buttons); break;
     case "speed": speed = msg.speed; break;
-    case "pause": setPaused(!!msg.paused); sendDebug(); break;
+    case "pause":
+      if (msg.paused) machine.settle();   // stop between two instructions, not in the middle of one
+      else machine.cancel();              // "Run" means run: no step over or run to cursor in the way
+      setPaused(!!msg.paused); sendDebug();
+      break;
     case "reset": machine.reset(); sendFrame(true); sendDebug(); break;
     case "power": machine.power_on(!!msg.freshDisk); sendFrame(true); sendDebug(); break;
     // --- The debugger
@@ -127,6 +131,17 @@ self.onmessage = (event) => {
       else { setPaused(true, "step"); sendFrame(true); }
       sendDebug();
       break;
+    case "stepOut":
+      machine.step_out();
+      setPaused(false, "step out");        // run() stops when the routine has returned
+      sendDebug();
+      break;
+    case "runTo": {
+      machine.run_to(msg.address);
+      setPaused(false, "run to cursor");
+      sendDebug();
+      break;
+    }
     case "breakpoint": {
       const address = typeof msg.address === "number" ? msg.address : machine.address_of(String(msg.address));
       if (address === undefined || address === null) postMessage({ type: "badAddress", text: msg.address });

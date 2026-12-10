@@ -123,6 +123,8 @@ const esc = (text) => String(text).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const REGS = [["A", 2], ["B", 2], ["C", 2], ["D", 2], ["E", 2], ["H", 2], ["L", 2], ["SP", 4], ["PC", 4]];
 const FLAGS = ["S", "Z", "AC", "P", "CY"];
 let lastView = null, paused = false, pauseReason = "";
+const STOP_TEXT = { breakpoint: "breakpoint", "step over": "stepped over", "step out": "stepped out", "run to cursor": "run to cursor" };
+const WORKING_TEXT = { "step over": "stepping over…", "step out": "stepping out…", "run to cursor": "running to cursor…" };
 
 function showState(s) {
   lastView = s;
@@ -171,12 +173,12 @@ function showDebugStatus() {
   pill.classList.toggle("hit", paused && pauseReason === "breakpoint");
   let text = "running";
   if (s && s.stopped) text = "stopped (HLT)";
-  else if (paused && s) text = `${pauseReason === "breakpoint" ? "breakpoint" : "paused"} · ${hex(s.PC, 4)}H${s.label ? " " + s.label : ""}`;
+  else if (paused && s) text = `${STOP_TEXT[pauseReason] || "paused"} · ${hex(s.PC, 4)}H${s.label ? " " + s.label : ""}`;
   else if (paused) text = "paused";
-  else if (pauseReason === "step over") text = "stepping over…";
+  else if (WORKING_TEXT[pauseReason]) text = WORKING_TEXT[pauseReason];
   pill.textContent = text;
   $("dbg-run").textContent = $("pause").textContent = paused ? "Run" : "Pause";
-  $("dbg-step").disabled = $("dbg-over").disabled = !ready;
+  $("dbg-step").disabled = $("dbg-over").disabled = $("dbg-out").disabled = !ready;
   document.body.dataset.paused = paused ? "1" : "0";
 }
 
@@ -363,11 +365,49 @@ $("download").addEventListener("click", () => worker.postMessage({ type: "disk" 
 $("dbg-run").addEventListener("click", () => setPaused(!paused));
 $("dbg-step").addEventListener("click", () => worker.postMessage({ type: "step" }));
 $("dbg-over").addEventListener("click", () => worker.postMessage({ type: "stepOver" }));
+$("dbg-out").addEventListener("click", () => worker.postMessage({ type: "stepOut" }));
 $("dbg-reset").addEventListener("click", () => worker.postMessage({ type: "reset" }));
+// A click on a code line sets or clears a breakpoint; Alt-, Shift- or Ctrl-click (or the
+// right-click menu) runs the CPU to that line.
 $("code").addEventListener("click", (e) => {
   const li = e.target.closest("li[data-address]");
-  if (li) worker.postMessage({ type: "breakpoint", address: Number(li.dataset.address) });
+  if (!li) return;
+  const address = Number(li.dataset.address);
+  if (e.altKey || e.shiftKey || e.ctrlKey || e.metaKey) worker.postMessage({ type: "runTo", address });
+  else worker.postMessage({ type: "breakpoint", address });
 });
+const menu = $("menu");
+let menuAddress = 0;
+function closeMenu() { menu.hidden = true; }
+$("code").addEventListener("contextmenu", (e) => {
+  const li = e.target.closest("li[data-address]");
+  if (!li) return;
+  e.preventDefault();
+  menuAddress = Number(li.dataset.address);
+  menu.hidden = false;
+  menu.style.left = Math.min(e.clientX, window.innerWidth - menu.offsetWidth - 8) + "px";
+  menu.style.top = Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 8) + "px";
+  menu.firstElementChild.focus();
+});
+menu.querySelectorAll("li").forEach((item) => item.setAttribute("tabindex", "-1"));
+menu.addEventListener("click", (e) => {
+  const action = e.target.closest("li")?.dataset.action;
+  closeMenu();
+  if (action === "run-to") worker.postMessage({ type: "runTo", address: menuAddress });
+  else if (action === "breakpoint") worker.postMessage({ type: "breakpoint", address: menuAddress });
+  else if (action === "memory") scrollMemoryTo(menuAddress);
+});
+menu.addEventListener("keydown", (e) => {
+  const items = [...menu.children], i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown") items[(i + 1) % items.length].focus();
+  else if (e.key === "ArrowUp") items[(i + items.length - 1) % items.length].focus();
+  else if (e.key === "Enter") document.activeElement.click();
+  else if (e.key === "Escape") closeMenu();
+  else return;
+  e.preventDefault();
+});
+document.addEventListener("pointerdown", (e) => { if (!menu.contains(e.target)) closeMenu(); });
+window.addEventListener("scroll", closeMenu, true);
 $("bp-list").addEventListener("click", (e) => {
   if (!e.target.closest("button")) return;
   const chip = e.target.closest(".chip");
@@ -398,7 +438,7 @@ window.addEventListener("resize", () => requestMemory());
 document.addEventListener("keydown", (e) => {
   if (!ready || e.ctrlKey || e.metaKey || e.altKey) return;
   const action = { F8: () => setPaused(!paused), F10: () => worker.postMessage({ type: "stepOver" }),
-                   F11: () => worker.postMessage({ type: "step" }) }[e.key];
+                   F11: () => worker.postMessage({ type: e.shiftKey ? "stepOut" : "step" }) }[e.key];
   if (action) { e.preventDefault(); action(); }
 });
 
