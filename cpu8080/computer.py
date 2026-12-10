@@ -29,7 +29,7 @@ class RunResult:
     instructions: int
     cycles: int
     halted: bool  # stopped for good: halted with interrupts off
-    breakpoint: bool = False  # stopped because PC reached one of the breakpoints
+    breakpoint: bool = False  # stopped by the breakpoints or by stop_when (see Computer.run)
 
 
 class Computer:
@@ -56,7 +56,8 @@ class Computer:
             on_output: Callable[[str], None] | None = None,
             until_idle: bool = False,
             breakpoints: Container[int] | None = None,
-            max_instructions: int | None = None) -> RunResult:
+            max_instructions: int | None = None,
+            stop_when: Callable[[], bool] | None = None) -> RunResult:
         """Run until the CPU stops (HLT with interrupts off), or for max_cycles T-states.
         on_output gets console text as it appears.
 
@@ -70,6 +71,9 @@ class Computer:
         For debuggers: with breakpoints (addresses), stop when an instruction ends with PC
         at one of them, before that instruction runs (the instruction already at PC when
         run() starts does not count). With max_instructions, stop after that many.
+        With stop_when, call it after every instruction and stop when it returns True (for
+        "step out": it looks at the stack pointer and the instruction that just ran). It
+        slows the run down, so it is only for debuggers.
         """
         cpu, console, interrupts = self.cpu, self.console, self.bus.interrupts
         datapath, step = cpu.datapath, cpu.step  # looked up once: this loop runs millions of times
@@ -78,7 +82,7 @@ class Computer:
         printed = len(console.output)
         waits = console.waits
         instructions = 0
-        watch = bool(breakpoints) or max_instructions is not None
+        watch = bool(breakpoints) or max_instructions is not None or stop_when is not None
         read_pc = datapath.regs.read16
         while cpu.cycles < limit:
             if datapath.halted:
@@ -105,6 +109,8 @@ class Computer:
                     break
                 if watch:
                     if breakpoints and read_pc("PC") in breakpoints:
+                        return RunResult(instructions, cpu.cycles - start, cpu.stopped, True)
+                    if stop_when is not None and stop_when():
                         return RunResult(instructions, cpu.cycles - start, cpu.stopped, True)
                     if max_instructions is not None and instructions >= max_instructions:
                         break

@@ -186,3 +186,114 @@ def test_a_breakpoint_in_the_os_stops_the_booted_machine():
 def test_address_of(text, address):
     m = WebMachine(rom_from_program(assemble(" ORG 0\n HLT\n")), labels={0x0100: "PUTS"})
     assert m.address_of(text) == address
+
+
+# --- Step out and run to cursor ----------------------------------------------------------
+
+NESTED = """
+        ORG     0
+        LXI     SP,4000H
+        MVI     A,0
+        CALL    OUTER
+AFTER:  INR     A
+        HLT
+OUTER:  INR     A
+        PUSH    B               ; the stack moves inside the routine
+        CALL    INNER
+        POP     B
+        INR     A
+        RET
+INNER:  INR     A
+        JZ      NEVER
+        INR     A
+        RNZ                     ; a conditional return that returns
+NEVER:  HLT
+"""
+
+
+def test_step_out_runs_to_the_return(program):
+    m = web(assemble(NESTED))
+    sym = assemble(NESTED).symbols
+    m.set_breakpoint(sym["INNER"])
+    m.run(100_000, max_seconds=5)
+    assert m.state()["PC"] == sym["INNER"]
+    m.step_out()
+    m.run(100_000, max_seconds=5)
+    state = m.state()
+    assert m.hit_kind == "step out" and m.hit == state["PC"]
+    assert state["PC"] == sym["OUTER"] + 5 and state["A"] == 3  # back in OUTER, at POP B
+    m.step_out()
+    m.run(100_000, max_seconds=5)
+    assert m.state()["PC"] == sym["AFTER"] and m.state()["SP"] == 0x4000
+
+
+def test_step_out_from_the_middle_of_a_routine_with_pushes():
+    m = web(assemble(NESTED))
+    sym = assemble(NESTED).symbols
+    for _ in range(5):   # LXI, MVI, CALL, INR A, PUSH B: in OUTER with a push done
+        m.step()
+    assert m.state()["PC"] == sym["OUTER"] + 2 and m.state()["SP"] == 0x4000 - 4
+    m.step_out()
+    m.run(100_000, max_seconds=5)
+    assert m.state()["PC"] == sym["AFTER"] and m.state()["SP"] == 0x4000
+
+
+def test_step_out_stops_at_a_breakpoint_on_the_way():
+    m = web(assemble(NESTED))
+    sym = assemble(NESTED).symbols
+    m.set_breakpoint(sym["OUTER"])
+    m.run(100_000, max_seconds=5)
+    m.set_breakpoint(sym["INNER"] + 4)  # inside INNER
+    m.step_out()
+    m.run(100_000, max_seconds=5)
+    assert m.hit == sym["INNER"] + 4 and m.hit_kind == "breakpoint"
+    assert m._out is None  # the step out is over
+
+
+def test_run_to_cursor():
+    m = web(assemble(NESTED))
+    sym = assemble(NESTED).symbols
+    m.run_to(sym["INNER"] + 4)
+    m.run(100_000, max_seconds=5)
+    assert m.hit == sym["INNER"] + 4 and m.hit_kind == "run to cursor"
+    assert m.state()["A"] == 2
+    # It is a one-off: running on does not stop there again, and a breakpoint beats it.
+    m.run(100_000, max_seconds=5)
+    assert m.hit is None and m.state()["stopped"]
+    m.reset()
+    m.set_breakpoint(sym["OUTER"])
+    m.run_to(sym["AFTER"])
+    m.run(100_000, max_seconds=5)
+    assert m.hit == sym["OUTER"] and m.hit_kind == "breakpoint"
+
+
+def test_run_to_the_address_pc_is_at_runs_on():
+    m = web(assemble(NESTED))
+    m.run_to(0)
+    m.run(100_000, max_seconds=5)  # PC is at 0 already: that instruction runs first
+    assert m.hit is None and m.state()["stopped"]
+
+
+def test_a_step_cancels_a_pending_goal():
+    m = web(assemble(NESTED))
+    m.run_to(0x0010)
+    m.step()
+    assert m._to is None and m.debug()["over"] is False
+
+
+def test_settle_finishes_the_instruction_in_progress():
+    m = web(assemble(NESTED))
+    m.run(5, max_seconds=5)  # LXI SP is 10 T-states: this stops in the middle of it
+    assert m.computer.cpu.control.index != 0
+    m.settle()
+    assert m.computer.cpu.control.index == 0
+    assert m.state()["PC"] == 3 and m.state()["SP"] == 0x4000 and m.instructions == 1
+    m.settle()  # nothing more to do
+    assert m.state()["PC"] == 3
+
+
+def test_computer_run_stop_when():
+    computer = machine(assemble(NESTED))
+    seen = []
+    result = computer.run(stop_when=lambda: seen.append(1) or len(seen) == 3)
+    assert result.breakpoint and result.instructions == 3

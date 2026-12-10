@@ -65,6 +65,14 @@ def is_call(read: Read, address: int) -> bool:
     return op.name == "RST" or (op.name[0] == "C" and op.operand == "a16")
 
 
+RETURNS = frozenset(("RET", "RNZ", "RZ", "RNC", "RC", "RPO", "RPE", "RP", "RM"))
+
+
+def is_return(read: Read, address: int) -> bool:
+    """A RET or conditional return (whether or not the condition will be true)."""
+    return OPCODES[read(address & 0xFFFF)].name in RETURNS
+
+
 def size(read: Read, address: int) -> int:
     return OPCODES[read(address & 0xFFFF)].size
 

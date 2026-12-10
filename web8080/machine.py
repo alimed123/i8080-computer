@@ -106,11 +106,16 @@ class WebMachine:
         self.hit: int | None = None   # the breakpoint the last run() stopped at...
         self.hit_kind = ""            # ...and why: "breakpoint", or "step over" (back from the call)
         self._over: tuple[int, int] | None = None  # step over: (return address, SP)
+        self._out: int | None = None   # step out: the SP when it began
+        self._out_prev = 0             # ...and the address of the instruction that ran last
+        self._out_hit = False
+        self._to: int | None = None    # run to cursor: the address
 
     def reset(self) -> None:
         """The reset button: the CPU starts again at 0000H; memory and disk are kept."""
         self.computer.reset()
-        self.hit, self._over = None, None
+        self.hit = None
+        self.cancel()
 
     # --- Running -------------------------------------------------------------------
 
@@ -127,20 +132,24 @@ class WebMachine:
         deadline = time.perf_counter() + max_seconds
         self.hit = None
         stops = self.breakpoints | ({self._over[0]} if self._over else set())
+        if self._to is not None:
+            stops = stops | {self._to}
+        stop_when = self._out_done if self._out is not None else None
         if stops and regs.read16("PC") in stops and not cpu.stopped:
-            self._step(cycles)
+            self._step_checked(cycles)
             if self._stops_here():
                 return cpu.cycles - start
         while not cpu.stopped:
             left = cycles - (cpu.cycles - start)
             if left <= 0:
                 break
-            result = computer.run(max_cycles=min(left, CHUNK), breakpoints=stops or None)
+            result = computer.run(max_cycles=min(left, CHUNK), breakpoints=stops or None,
+                                  stop_when=stop_when)
             self.instructions += result.instructions
             if result.breakpoint and not self._stops_here():
                 # The return address of a call being stepped over, but reached inside a
                 # deeper (recursive) call of it: run on.
-                self._step(cycles)
+                self._step_checked(cycles)
                 if self._stops_here():
                     break
             if self.hit is not None or time.perf_counter() >= deadline:
@@ -158,11 +167,46 @@ class WebMachine:
             self.hit_kind = "breakpoint"
         elif self._over and pc == self._over[0] and regs.read16("SP") >= self._over[1]:
             self.hit_kind = "step over"
+        elif self._to is not None and pc == self._to:
+            self.hit_kind = "run to cursor"
+        elif self._out_hit:
+            self.hit_kind = "step out"
         else:
             return False
-        self._over = None
+        self.cancel()
         self.hit = pc
         return True
+
+    def cancel(self) -> None:
+        """Forget a step over, step out or run to cursor that is going on."""
+        self._over = self._out = self._to = None
+        self._out_hit = False
+
+    def _out_done(self) -> bool:
+        """Step out is done when the instruction that just ran was a RET (or Rcc that
+        returned) and left SP above where it was when step out began."""
+        regs = self.computer.cpu.datapath.regs
+        pc, previous = regs.read16("PC"), self._out_prev
+        self._out_prev = pc
+        if disasm.is_return(self._read, previous) and regs.read16("SP") > (self._out or 0):
+            self._out_hit = True
+        return self._out_hit
+
+    def _step_checked(self, max_cycles: int) -> None:
+        """One instruction inside run(), keeping step out's bookkeeping up to date."""
+        self._step(max_cycles)
+        if self._out is not None:
+            self._out_done()
+
+    def settle(self) -> None:
+        """Finish the instruction the CPU is in the middle of (a time slice can end in
+        the middle of one), so that PC, the registers and memory are consistent."""
+        cpu = self.computer.cpu
+        for _ in range(32):
+            if cpu.control.index == 0 or cpu.halted:
+                return
+            if cpu.step():
+                self.instructions += 1
 
     def _step(self, max_cycles: int = STEP_CYCLES) -> int:
         result = self.computer.run(max_cycles=max_cycles, max_instructions=1)
@@ -172,7 +216,9 @@ class WebMachine:
     def step(self) -> int:
         """Run one instruction (if the CPU waits in HLT, until an interrupt wakes it and
         the first instruction of the handler has run). Returns the instructions run."""
-        self.hit, self._over = None, None
+        self.hit = None
+        self.cancel()
+        self.settle()
         ran = self._step()
         self.computer.console.output.clear()
         return ran
@@ -184,13 +230,32 @@ class WebMachine:
         cpu = self.computer.cpu
         regs = cpu.datapath.regs
         read = self._read
+        self.settle()
         pc = regs.read16("PC")
         if cpu.halted or not disasm.is_call(read, pc):
             self.step()
             return False
         self.hit = None
+        self.cancel()
         self._over = ((pc + disasm.size(read, pc)) & 0xFFFF, regs.read16("SP"))
         return True
+
+    def step_out(self) -> None:
+        """Run until the current routine returns: until a RET leaves SP above where it is
+        now. (The page then lets it run; run() stops there, and at any breakpoint on the
+        way.) From the top level of a program this just runs until a breakpoint."""
+        self.settle()
+        regs = self.computer.cpu.datapath.regs
+        self.hit = None
+        self.cancel()
+        self._out, self._out_prev = regs.read16("SP"), regs.read16("PC")
+
+    def run_to(self, address: int) -> None:
+        """Run until PC reaches `address` (or a breakpoint comes first)."""
+        self.settle()
+        self.hit = None
+        self.cancel()
+        self._to = address & 0xFFFF
 
     def toggle_breakpoint(self, address: int) -> bool:
         """Set a breakpoint at address, or clear the one there. True if it is now set."""
@@ -247,7 +312,8 @@ class WebMachine:
             "breakpoints": sorted(self.breakpoints),
             "breakpoint_labels": [self.labels.get(a) for a in sorted(self.breakpoints)],
             "hit": self.hit,
-            "over": self._over is not None,
+            "hit_kind": self.hit_kind if self.hit is not None else "",
+            "over": self._over is not None or self._out is not None or self._to is not None,
             "label": self.labels.get(state["PC"]),
             "memory_start": memory_start & 0xFFFF,
             "memory": self.memory(memory_start, memory_length),
