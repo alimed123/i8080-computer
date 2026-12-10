@@ -129,9 +129,5 @@ def around(read: Read, pc: int, before: int = 6, after: int = 12,
 def code_labels(program: "Program") -> dict[int, str]:
     """address -> label, for the labels on code and data lines (not EQU or SET names).
     When two labels share an address, the first one in the source wins."""
-    found: dict[int, str] = {}
-    for entry in program.listing:
-        label, op = entry.line.label, entry.line.op
-        if label and op not in ("EQU", "SET") and entry.address is not None:
-            found.setdefault(entry.address, label)
-    return found
+    from asm8080.symbols import label_addresses
+    return label_addresses(program)

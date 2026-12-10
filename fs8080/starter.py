@@ -6,7 +6,7 @@ itself and NAME.COM, the program assembled from it (programs are loaded at 2100H
 
 from pathlib import Path
 
-from asm8080 import assemble
+from asm8080 import assemble, label_addresses
 from cpu8080.disk import DEFAULT_SECTORS
 
 from .filesystem import FileSystem
@@ -28,6 +28,17 @@ def starter_files() -> dict[str, bytes]:
         files[source_path.name] = source
         files[source_path.with_suffix(".COM").name] = program
     return files
+
+
+def starter_symbols() -> dict[str, dict[int, str]]:
+    """The labels of each program on the starter disk, by file name ("PRIMES.COM"): what a
+    debugger needs to show their code with names. They come from the same assembly as the
+    .COM files, so they always match them."""
+    symbols = {}
+    for source_path in sorted(FILES.glob("*.ASM")):
+        program = assemble(source_path.read_bytes().decode("latin-1"), source_path)
+        symbols[source_path.with_suffix(".COM").name] = label_addresses(program)
+    return symbols
 
 
 def starter_image(sectors: int = DEFAULT_SECTORS) -> bytes:
