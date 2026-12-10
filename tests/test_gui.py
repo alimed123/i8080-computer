@@ -129,9 +129,9 @@ def test_memory_jumps(app):
 def run_until_on_screen(app: App, text: str, frames: int = 300) -> None:
     for _ in range(frames):
         app._frame()
-        if text in text_of(app.screen.text):
+        if text in app.screen.screen_text():
             return
-    raise AssertionError(f"{text!r} did not appear on the screen:\n{text_of(app.screen.text)}")
+    raise AssertionError(f"{text!r} did not appear on the screen:\n{app.screen.screen_text()}")
 
 
 def test_screen_window_shows_video_memory(app):
@@ -139,7 +139,7 @@ def test_screen_window_shows_video_memory(app):
     app.speed.set("as fast as possible")
     app.toggle_run()
     run_until_on_screen(app, "> ")
-    lines = text_of(app.screen.text).splitlines()
+    lines = app.screen.screen_text().splitlines()
     assert len(lines) == 25 and all(len(line) == 80 for line in lines)
     assert lines[0].startswith("8080 OS v0.7")
     assert app.screen.window.title() == "8080 screen"
@@ -150,8 +150,8 @@ def test_mouse_pointer_shows_as_an_inverted_cell(app):
     app.session.run(200_000)  # booted: the OS has turned the pointer on
     app.session.computer.bus.screen.mouse.move(10, 5)
     app.refresh()
-    assert "inverse" in app.screen.text.tag_names("6.10")
-    assert "inverse" not in app.screen.text.tag_names("6.11")
+    assert (5, 10) in app.screen.inverse_cells   # (row, column), counting from 0
+    assert (5, 11) not in app.screen.inverse_cells
 
 
 def test_clicking_in_the_screen_window(tk_root):
@@ -197,3 +197,48 @@ def test_keys_that_type_nothing_send_their_codes(app):
     assert app.screen._key(key_event("", "F5")) is None  # not the 8080's: F5 runs and pauses
     assert app.screen._key(key_event("", "Shift_L")) is None
     assert len(keys) == 3
+
+
+def video_code(app, row: int, column: int, code: int) -> None:
+    from cpu8080.screen import SCREEN_START
+    app.session.computer.bus.memory[SCREEN_START + row * 80 + column] = code
+
+
+def rectangles(app, fill: str) -> list[tuple[int, ...]]:
+    canvas = app.screen.canvas
+    return sorted(tuple(int(v) for v in canvas.coords(item)) for item in canvas.find_all()
+                  if canvas.type(item) == "rectangle" and canvas.itemcget(item, "fill") == fill)
+
+
+def test_box_drawing_characters_are_rectangles_that_meet_between_rows(app):
+    from gui8080.screen_window import FOREGROUND, MARGIN
+    w, h = app.screen.cell_w, app.screen.cell_h
+    for row in (3, 4, 5):
+        video_code(app, row, 7, 0x06)      # │ in three rows
+    video_code(app, 3, 9, 0x01)            # ┌ ─ ┐ along the top of a box
+    video_code(app, 3, 10, 0x05)
+    video_code(app, 3, 11, 0x02)
+    app.screen.shown = None
+    app.refresh()
+    lines = rectangles(app, FOREGROUND)
+    x = MARGIN + 7 * w
+    column = [r for r in lines if r[0] >= x and r[2] <= x + w]
+    assert len(column) == 3
+    assert len({(r[0], r[2]) for r in column}) == 1                       # the same columns of pixels
+    assert [r[3] for r in column[:-1]] == [r[1] for r in column[1:]]    # each row ends where the next begins
+    assert column[0][1] == MARGIN + 3 * h and column[-1][3] == MARGIN + 6 * h  # edge to edge
+    top = [r for r in lines if r[1] >= MARGIN + 3 * h and r[0] >= MARGIN + 10 * w and r[2] <= MARGIN + 11 * w]
+    assert len(top) == 1 and top[0][0] == MARGIN + 10 * w and top[0][2] == MARGIN + 11 * w  # ─ fills its cell's width
+    assert "│" in app.screen.screen_text().splitlines()[4]
+
+
+def test_inverse_video_and_the_cursor_are_rectangles_behind_the_text(app):
+    from gui8080.screen_window import FOREGROUND, MARGIN
+    for column, char in enumerate("Hi"):
+        video_code(app, 2, column, ord(char) | 0x80)
+    app.screen.shown = None
+    app.refresh()
+    w, h = app.screen.cell_w, app.screen.cell_h
+    assert (MARGIN, MARGIN + 2 * h, MARGIN + 2 * w, MARGIN + 3 * h) in rectangles(app, FOREGROUND)  # one run
+    assert {(2, 0), (2, 1)} <= app.screen.inverse_cells
+    assert app.screen.screen_text().splitlines()[2].startswith("Hi")
