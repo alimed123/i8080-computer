@@ -251,12 +251,33 @@ def check_editing(page) -> None:
     print("editing registers, flags and memory works")
 
 
+def check_program_labels(page) -> None:
+    """PRIMES is in memory at 2100H: the debugger knows its labels, and a breakpoint can use them."""
+    page.fill("#bp-input", "NEXTP")  # a label of PRIMES.ASM, not of the ROM
+    page.press("#bp-input", "Enter")
+    wait_until(page, "window.i8080.debug.breakpoints.length === 1")
+    nextp = debug(page)["breakpoints"][0]
+    assert "NEXTP" in page.inner_text("#bp-list")
+    page.click("button[data-run='PRIMES 2000']")
+    wait_until(page, f"window.i8080.paused === true && window.i8080.debug.PC === {nextp}", timeout=60)
+    view = debug(page)
+    assert view["program"] == "PRIMES.COM", view["program"]
+    assert "NEXTP" in page.inner_text("#next") and "PRIMES.COM" in page.inner_text("#next")
+    assert "NEXTP:" in page.inner_text("#code"), page.inner_text("#code")
+    print(f"PRIMES.COM's labels: stopped at NEXTP ({nextp:04X}H)")
+    page.click("#bp-list button")  # remove the breakpoint
+    wait_until(page, "window.i8080.debug.breakpoints.length === 0")
+    page.click("#dbg-run")
+    wait_for_text(page, "303 primes up to 2000.", timeout=60)
+
+
 def check_programs(page, shots: Path) -> None:
     """PRIMES and LIFE, from the starter disk, started with their buttons."""
     page.click("button[data-run='PRIMES 2000']")
     wait_for_text(page, "303 primes up to 2000.", timeout=60)
     print("PRIMES works")
     page.screenshot(path=str(shots / "web-primes.png"))
+    check_program_labels(page)
     page.click("button[data-run='LIFE']")
     wait_for_text(page, "generation 3", timeout=90)
     print("LIFE works")

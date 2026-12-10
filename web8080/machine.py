@@ -24,7 +24,7 @@ from cpu8080.interrupts import CLOCK_HZ
 from cpu8080.keys import (KEY_DELETE, KEY_DOWN, KEY_END, KEY_HOME, KEY_LEFT, KEY_PAGE_DOWN,
                           KEY_PAGE_UP, KEY_RIGHT, KEY_UP)
 from cpu8080.screen import COLUMNS, ROWS, SCREEN_END, SCREEN_START, glyph
-from fs8080.starter import starter_image
+from fs8080.starter import PROGRAM_START, starter_files, starter_image, starter_symbols
 
 PROJECT = Path(__file__).resolve().parent.parent
 BOOT_ROM = PROJECT / "os8080" / "boot.asm"
@@ -60,6 +60,28 @@ def parse_hex(text: str | int, digits: int) -> int:
     if len(match.group(1).lstrip("0") or "0") > digits:
         raise ValueError(f"{match.group(1).upper()} is more than {digits} hex digits")
     return int(match.group(1), 16)
+
+
+PREFIX = 24   # how many bytes of a program tell it from the others (its code, not its data)
+
+
+def starter_programs() -> dict[str, dict]:
+    """The programs on the starter disk as the debugger needs to know them:
+    {"HI.COM": {"prefix": hex of its first bytes, "labels": {address: name}}}. A program
+    that is in memory at 2100H is recognised by those first bytes (the rest of it can
+    change as it runs). The entry point is named after the program."""
+    files, found = starter_files(), {}
+    for name, labels in starter_symbols().items():
+        labels = {PROGRAM_START: name.removesuffix(".COM")} | labels  # (a label in the source wins)
+        found[name] = {"prefix": files[name][:PREFIX].hex(), "labels": labels}
+    return found
+
+
+def programs_json() -> str:
+    """starter_programs() as JSON, for the page (web/build.py writes it to programs.json)."""
+    return json.dumps({name: {"prefix": info["prefix"],
+                              "labels": {f"{a:04X}": n for a, n in sorted(info["labels"].items())}}
+                       for name, info in starter_programs().items()})
 
 
 def rom_and_labels(path: Path = BOOT_ROM) -> tuple[bytes, dict[int, str]]:
@@ -101,11 +123,14 @@ class WebMachine:
 
     def __init__(self, rom: bytes | None = None, disk_image: bytes | None = None,
                  labels: dict[int, str] | None = None) -> None:
+        self.programs: dict[str, dict] = {}   # name -> {"prefix": hex, "labels": {address: name}}
         if rom is None:
             rom, built = rom_and_labels()
             labels = built if labels is None else labels
+            self.programs = starter_programs()
         self.rom = rom
         self.labels: dict[int, str] = labels or {}
+        self._recognised: dict[bytes, str | None] = {}
         self.disk_image = disk_image if disk_image is not None else starter_image()
         self.breakpoints: set[int] = set()
         self.power_on()
@@ -113,6 +138,31 @@ class WebMachine:
     def load_labels(self, text: str) -> None:
         """Labels as JSON, {"hex address": "NAME"} (what web/build.py writes)."""
         self.labels = {int(address, 16): name for address, name in json.loads(text).items()}
+
+    def load_programs(self, text: str) -> None:
+        """The starter programs' labels as JSON (what programs_json() makes)."""
+        self.programs = {name: {"prefix": info["prefix"],
+                                "labels": {int(a, 16): n for a, n in info["labels"].items()}}
+                         for name, info in json.loads(text).items()}
+        self._recognised.clear()
+
+    def program(self) -> str | None:
+        """The disk program in memory at 2100H, if it is one we know (by its first
+        bytes), as its file name: "LIFE.COM"."""
+        head = bytes(self.computer.bus.memory[PROGRAM_START:PROGRAM_START + PREFIX])
+        if head not in self._recognised:
+            best, best_length = None, 0
+            for name, info in self.programs.items():
+                prefix = bytes.fromhex(info["prefix"])
+                if len(prefix) > best_length and head.startswith(prefix):
+                    best, best_length = name, len(prefix)
+            self._recognised[head] = best
+        return self._recognised[head]
+
+    def current_labels(self) -> dict[int, str]:
+        """The labels to show now: the ROM's, and those of the program in memory."""
+        name = self.program()
+        return self.labels | self.programs[name]["labels"] if name else self.labels
 
     def power_on(self, fresh_disk: bool = False) -> None:
         """Start over: a new machine. The disk keeps what was saved unless fresh_disk."""
@@ -345,7 +395,7 @@ class WebMachine:
         """An address typed in the page: hex (0043, 43H, 0x43, $43) or a label (PUTS).
         None if it is neither."""
         text = text.strip()
-        by_name = {name.upper(): address for address, name in self.labels.items()}
+        by_name = {name.upper(): address for address, name in self.current_labels().items()}
         if text.upper() in by_name:
             return by_name[text.upper()]
         digits = re.fullmatch(r"(?:0x|\$)?([0-9A-Fa-f]{1,4})[Hh]?", text)
@@ -370,17 +420,19 @@ class WebMachine:
         state = self.state()
         read = self._read
         f, sp = state["F"], state["SP"]
-        code = disasm.around(read, state["PC"], before, after, self.labels)
+        labels = self.current_labels()
+        code = disasm.around(read, state["PC"], before, after, labels)
         return state | {
             "flags": {name: int(bool(f & bit)) for name, bit in FLAG_BITS},
             "code": [line.as_dict() for line in code],
             "stack": [read(sp + 2 * i) | read(sp + 2 * i + 1) << 8 for i in range(6)],
             "breakpoints": sorted(self.breakpoints),
-            "breakpoint_labels": [self.labels.get(a) for a in sorted(self.breakpoints)],
+            "breakpoint_labels": [labels.get(a) for a in sorted(self.breakpoints)],
             "hit": self.hit,
             "hit_kind": self.hit_kind if self.hit is not None else "",
             "over": self._over is not None or self._out is not None or self._to is not None,
-            "label": self.labels.get(state["PC"]),
+            "label": labels.get(state["PC"]),
+            "program": self.program(),
             "memory_start": memory_start & 0xFFFF,
             "memory": self.memory(memory_start, memory_length),
         }
@@ -427,7 +479,7 @@ class WebMachine:
         cpu = self.computer.cpu
         dp, regs = cpu.datapath, cpu.datapath.regs
         pc = regs.read16("PC")
-        text = disasm.line(self._read, pc, self.labels).text
+        text = disasm.line(self._read, pc, self.current_labels()).text
         values = {name: dp.read8(name) for name in ("A", "B", "C", "D", "E", "H", "L")}
         return values | {
             "F": dp.f, "SP": regs.read16("SP"), "PC": pc, "INTE": int(dp.inte),

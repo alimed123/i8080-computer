@@ -8,6 +8,8 @@ It writes:
                     unpacked by Pyodide in the browser: the same code as on the PC
     boot.bin        the OS ROM, assembled here from os8080/boot.asm
     labels.json     the ROM's code labels (PUTS, GETCHAR...), for the debugger's listing
+    programs.json   the labels of the programs on the disk (LIFE.COM...), found by their
+                    first bytes when one is loaded at 2100H
     disk.img        a fresh starter disk (fs8080.starter), never anyone's own disk.img
     build.json      the HELP text from shell.asm, the commit, and the sizes
 """
@@ -27,7 +29,7 @@ sys.path.insert(0, str(ROOT))
 
 from fs8080.starter import starter_image  # noqa: E402
 from web8080 import help_lines  # noqa: E402
-from web8080.machine import rom_and_labels  # noqa: E402
+from web8080.machine import programs_json, rom_and_labels  # noqa: E402
 
 PACKAGES = ["cpu8080", "asm8080", "fs8080", "web8080"]
 PAGE_FILES = ["index.html", "app.js", "worker.js", "style.css", "favicon.svg"]
@@ -65,6 +67,7 @@ def build(out: Path) -> dict:
     rom, labels = rom_and_labels(ROOT / "os8080" / "boot.asm")
     (out / "boot.bin").write_bytes(rom)
     (out / "labels.json").write_text(json.dumps({f"{a:04X}": n for a, n in sorted(labels.items())}))
+    (out / "programs.json").write_text(programs_json())
     (out / "disk.img").write_bytes(starter_image())
     info = {
         "commit": commit(),

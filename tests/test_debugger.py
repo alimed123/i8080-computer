@@ -399,3 +399,81 @@ def test_editing_finishes_the_instruction_in_progress_first():
     m.run(5, max_seconds=5)  # in the middle of LXI SP
     m.set_register("B", "55")
     assert m.computer.cpu.control.index == 0 and m.state()["SP"] == 0x4000 and m.state()["B"] == 0x55
+
+
+# --- Labels of programs loaded from the disk ---------------------------------------------
+
+import json  # noqa: E402
+
+from fs8080.starter import starter_symbols  # noqa: E402
+from web8080.machine import programs_json, starter_programs  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def booted_machine():
+    m = WebMachine()
+    m.run(3_000_000, max_seconds=30)
+    return m
+
+
+def test_a_program_gets_its_labels_when_it_is_loaded(booted_machine):
+    m = booted_machine
+    assert m.program() is None and m.address_of("NEXTP") is None
+    m.type_text("PRIMES 100\n")
+    m.run(5_000_000, max_seconds=30)
+    assert m.program() == "PRIMES.COM"
+    nextp = next(a for a, n in starter_symbols()["PRIMES.COM"].items() if n == "NEXTP")
+    assert m.address_of("nextp") == nextp
+    assert m.address_of("PRIMES") == 0x2100  # the entry point is named after the program
+    assert m.address_of("PUTCHAR")  # the ROM's names are still there
+    # Run it again with a breakpoint on a label of the program.
+    m.set_breakpoint(nextp)
+    m.type_text("PRIMES 100\n")
+    m.run(5_000_000, max_seconds=30)
+    assert m.hit == nextp and m.state()["next"] == "LHLD SQUARE"
+    view = m.debug()
+    assert view["program"] == "PRIMES.COM" and view["label"] == "NEXTP"
+    texts = [line["text"] for line in view["code"]]
+    assert "JC SHOW" in texts and "CALL CMPHD" in texts
+    assert view["breakpoint_labels"] == ["NEXTP"]
+    m.clear_breakpoints()
+    m.run(5_000_000, max_seconds=30)  # let it finish, back to the prompt
+    assert m.hit is None
+
+
+def test_programs_are_told_apart_by_their_first_bytes(booted_machine):
+    m = booted_machine
+    for command, name in [("ECHO X", "ECHO.COM"), ("HI", "HI.COM")]:  # (ECHO is 5 bytes: HI's rest stays)
+        m.type_text(command + "\n")
+        m.run(5_000_000, max_seconds=30)
+        assert m.program() == name, command
+    # Changing data later in the program does not matter...
+    m.write_memory(0x2100 + 30, "FF")
+    assert m.program() == "HI.COM"
+    # ...but changing its first bytes does: it is not that program any more.
+    m.write_memory(0x2100, "00")
+    assert m.program() is None and m.address_of("HI") is None
+    m.write_memory(0x2100, "21")
+    assert m.program() == "HI.COM"
+
+
+def test_programs_json_round_trips():
+    original = starter_programs()
+    assert set(original) == set(starter_symbols())
+    m = WebMachine(rom_from_program(assemble(" ORG 0\n HLT\n")))
+    assert m.programs == {}
+    m.load_programs(programs_json())
+    assert m.programs == original
+    assert all(0x2100 in info["labels"] for info in original.values())
+    assert all(len(bytes.fromhex(info["prefix"])) <= 24 for info in original.values())
+    json.loads(programs_json())  # (and it is JSON)
+
+
+def test_the_built_site_has_programs_json(tmp_path):
+    import sys
+    sys.path.insert(0, str(__import__("pathlib").Path(__file__).parent.parent / "web"))
+    import build
+    build.build(tmp_path / "site")
+    names = json.loads((tmp_path / "site" / "programs.json").read_text())
+    assert {"HI.COM", "LIFE.COM", "PRIMES.COM"} <= set(names)
+    assert "labels.json" in json.loads((tmp_path / "site" / "build.json").read_text())["files"]

@@ -78,14 +78,18 @@ def size(read: Read, address: int) -> int:
 
 
 def line(read: Read, address: int, labels: Mapping[int, str] | None = None) -> Line:
-    """The instruction at `address`, with jump targets named when labels has them."""
+    """The instruction at `address`. With labels, an address operand (of a jump, a call,
+    LDA, STA, LHLD or SHLD) is shown as the label at that address: CALL PUTS, LHLD COUNT.
+    (Not LXI, whose 16 bits are as likely to be a number, and not RST.)"""
     address &= 0xFFFF
     text, length = disassemble(read, address)
     data = bytes(read((address + i) & 0xFFFF) for i in range(length))
-    goes = target(read, address)
-    if labels and goes is not None and goes in labels and OPCODES[data[0]].name != "RST":
-        text = text.replace(hex_literal(goes, 4), labels[goes])
-    return Line(address, data, text, labels.get(address) if labels else None, goes)
+    op = OPCODES[data[0]]
+    if labels and op.operand == "a16":
+        where = data[1] | data[2] << 8
+        if where in labels:
+            text = text.replace(hex_literal(where, 4), labels[where])
+    return Line(address, data, text, labels.get(address) if labels else None, target(read, address))
 
 
 def lines(read: Read, start: int, count: int, labels: Mapping[int, str] | None = None) -> list[Line]:

@@ -145,7 +145,7 @@ function showState(s) {
   lastView = s;
   if (!regEdit) showRegisters(s);
   prevState = s;
-  const where = s.label ? ` (${s.label})` : "";
+  const where = (s.label ? ` (${s.label})` : "") + (s.program ? ` · ${s.program}` : "");
   $("next").textContent = s.stopped ? "stopped (HLT with interrupts off)"
     : s.halted ? "HLT — waiting for an interrupt" : `${hex(s.PC, 4)}  ${s.next}${where}`;
   const mhz = (s.hz / 1e6).toFixed(2);

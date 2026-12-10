@@ -24,8 +24,8 @@ async function boot() {
   const { loadPyodide } = await import(PYODIDE_URL + "pyodide.mjs");
   const pyodide = await loadPyodide({ indexURL: PYODIDE_URL });
   status("Loading the 8080…");
-  const [zip, rom, disk, labels] = await Promise.all(
-    ["i8080.zip", "boot.bin", "disk.img", "labels.json"].map(async (name) => {
+  const [zip, rom, disk, labels, programs] = await Promise.all(
+    ["i8080.zip", "boot.bin", "disk.img", "labels.json", "programs.json"].map(async (name) => {
       const response = await fetch(name, { cache: "no-cache" });
       if (!response.ok) throw new Error(`${name}: HTTP ${response.status}`);
       return response.arrayBuffer();
@@ -41,6 +41,7 @@ from web8080 import WebMachine
 WebMachine(bytes(rom_buffer.to_py()), bytes(disk_buffer.to_py()))
 `);
   machine.load_labels(new TextDecoder().decode(labels));
+  machine.load_programs(new TextDecoder().decode(programs));
   const glyphs = web8080.glyphs().toJs();
   postMessage({ type: "ready", glyphs, seconds: (performance.now() - t0) / 1000,
                 python: pyodide.runPython("import sys; sys.version.split()[0]") });

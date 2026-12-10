@@ -124,3 +124,18 @@ def test_the_os_rom_reads_back_as_its_source():
         assert out.text.split()[0] == entry.line.op, entry.line.text
         checked += 1
     assert checked > 500
+
+
+def test_data_addresses_are_named_too_but_not_lxi_or_rst():
+    program = assemble(""" ORG 0
+START:  LXI     H,VALUE
+        LHLD    VALUE
+        STA     VALUE
+        LXI     SP,START
+        RST     1
+        JMP     START
+VALUE:  DW      1234H
+""")
+    labels = disasm.code_labels(program)
+    texts = [line.text for line in disasm.lines(reader(program), 0, 6, labels)]
+    assert texts == ["LXI H,0010H", "LHLD VALUE", "STA VALUE", "LXI SP,0000H", "RST 1", "JMP START"]
